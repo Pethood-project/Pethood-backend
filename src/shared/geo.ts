@@ -147,6 +147,26 @@ export function distanciaKm(a: Coordenadas, b: Coordenadas): number {
 }
 
 /**
+ * El punto corrido a una cuadrícula de ~1 km (dos decimales). Para lo que sale del teléfono de
+ * alguien, que puede ser su casa: con la distancia exacta desde tres puntos se deduce la
+ * dirección, así que se mide siempre contra este. En SQL, el equivalente es `round(x, 2)`.
+ */
+export function puntoAproximado({ latitud, longitud }: Coordenadas): Coordenadas {
+  return {
+    latitud: Math.round(latitud * 100) / 100,
+    longitud: Math.round(longitud * 100) / 100,
+  };
+}
+
+const TOPES_KM = [2, 5, 10, 20, 50, 100];
+
+/** «Menos de N km» hasta una ubicación personal: el tope del rango en el que cae. */
+export function distanciaAproximadaKm(desde: Coordenadas, personal: Coordenadas): number {
+  const km = distanciaKm(desde, puntoAproximado(personal));
+  return TOPES_KM.find((tope) => km <= tope) ?? Math.ceil(km / 100) * 100;
+}
+
+/**
  * Distancia entre dos ubicaciones ya como texto para la ficha («A 2,3 km»), redondeada a un
  * decimal. Devuelve `null` si falta alguna de las dos, para que el llamador decida si muestra
  * el dato o no. Se usa en el detalle de la mascota (adoptante ↔ refugio).

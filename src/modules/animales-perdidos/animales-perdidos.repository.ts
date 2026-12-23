@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
 import { prisma } from '../../shared/prisma';
 import { datosAlta, datosBaja, datosModificacion } from '../../shared/auditoria';
 import { finDelDia, inicioDelDia } from '../../shared/validation/dates';
@@ -86,7 +86,8 @@ function whereDelListado(filtros: FiltrosListado): Prisma.AnimalPerdidoWhereInpu
  *
  * Se mide contra el LUGAR geocodificado y, si el geocoder no lo encontró, contra las
  * coordenadas del dispositivo al publicar: sin ese respaldo, un aviso sin geocodificar nunca
- * entraría en un filtro por cercanía. El `LEAST/GREATEST` evita que un error de punto flotante
+ * entraría en un filtro por cercanía. Ese respaldo va aproximado (ver `puntoAproximado`): es de
+ * donde estaba el teléfono, no del animal. El `LEAST/GREATEST` evita que un error de punto flotante
  * saque al `acos` de su dominio.
  *
  * Es SQL a mano porque Prisma no sabe expresar la fórmula, y va como un paso aparte que
@@ -97,6 +98,9 @@ export async function idsEnRadio(
   longitud: number,
   radioKm: number,
 ): Promise<number[]> {
+  const latitudAviso = Prisma.sql`radians(COALESCE(animal_perdido_lugar_latitud, round(animal_perdido_latitud::numeric, 2)))`;
+  const longitudAviso = Prisma.sql`radians(COALESCE(animal_perdido_lugar_longitud, round(animal_perdido_longitud::numeric, 2)))`;
+
   const filas = await prisma.$queryRaw<{ id: number }[]>`
     SELECT animal_perdido_id AS id
     FROM animal_perdido
@@ -104,14 +108,9 @@ export async function idsEnRadio(
       AND (
         6371 * acos(
           LEAST(1, GREATEST(-1,
-            cos(radians(${latitud})) *
-            cos(radians(COALESCE(animal_perdido_lugar_latitud, animal_perdido_latitud))) *
-            cos(
-              radians(COALESCE(animal_perdido_lugar_longitud, animal_perdido_longitud)) -
-              radians(${longitud})
-            ) +
-            sin(radians(${latitud})) *
-            sin(radians(COALESCE(animal_perdido_lugar_latitud, animal_perdido_latitud)))
+            cos(radians(${latitud})) * cos(${latitudAviso}) *
+            cos(${longitudAviso} - radians(${longitud})) +
+            sin(radians(${latitud})) * sin(${latitudAviso})
           ))
         )
       ) <= ${radioKm}

@@ -254,6 +254,11 @@ export interface PublicacionFeedDto {
    * coordenadas o si la publicación/refugio no tienen ninguna ubicación ubicable.
    */
   distanciaKm: number | null;
+  /**
+   * `distanciaKm` es un tope («a menos de 5 km») y no la distancia: se midió contra el teléfono
+   * de quien publicó, que puede ser su casa. Exacta solo hasta la dirección de un refugio.
+   */
+  distanciaAproximada: boolean;
   /** Si el usuario que consulta ya la tiene guardada. */
   enFavoritos: boolean;
   /**

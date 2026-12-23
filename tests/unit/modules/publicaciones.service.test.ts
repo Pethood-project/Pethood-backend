@@ -168,6 +168,47 @@ describe('obtenerPublicacion — esPropia', () => {
   });
 });
 
+describe('obtenerPublicacion — distancia sin revelar la casa', () => {
+  const YO = { latitud: -32.95, longitud: -68.85 };
+  const ficha = (extra: object, refugioId: number | null = null) => {
+    vi.mocked(repo.buscarActivaPorId).mockResolvedValue({
+      ...publicacionActiva(99, refugioId),
+      ubicacionLatitud: null,
+      ubicacionLongitud: null,
+      ...extra,
+    } as never);
+    vi.mocked(repo.buscarUsuario).mockResolvedValue({ id: USUARIO, refugioId: null } as never);
+    return service.obtenerPublicacion(PUBLICACION, USUARIO, 'PERSONAL', YO);
+  };
+
+  it('contra el teléfono de quien publicó da un rango', async () => {
+    await expect(
+      ficha({ ubicacionLatitud: -32.889123, ubicacionLongitud: -68.845678 }),
+    ).resolves.toMatchObject({ distanciaKm: 10, distanciaAproximada: true });
+  });
+
+  it('contra la dirección pública del refugio es exacta', async () => {
+    const base = mascota(99, 1);
+    const refugio = {
+      id: 1,
+      nombre: 'Patitas',
+      mapaUrl: 'https://maps.google.com/?q=-32.90,-68.85',
+    };
+
+    await expect(ficha({ mascota: { ...base, refugio } }, 1)).resolves.toMatchObject({
+      distanciaKm: 5.6,
+      distanciaAproximada: false,
+    });
+  });
+
+  it('sin ubicación no hay distancia', async () => {
+    await expect(ficha({})).resolves.toMatchObject({
+      distanciaKm: null,
+      distanciaAproximada: false,
+    });
+  });
+});
+
 describe('listarFeed', () => {
   beforeEach(() => {
     vi.mocked(repo.buscarUsuario).mockResolvedValue({ id: USUARIO, refugioId: null } as never);
@@ -288,6 +329,20 @@ describe('crearPublicacion — estado inicial', () => {
       retiradas: [],
     } as never);
     catalogoPorNombre();
+  });
+
+  it('guarda la ubicación del teléfono aproximada', async () => {
+    vi.mocked(repo.buscarMascota).mockResolvedValue(mascotaEn('Disponible') as never);
+
+    await service.crearPublicacion(
+      { ...DATOS, latitud: -32.889123, longitud: -68.845678 },
+      CONTEXTO,
+    );
+
+    expect(repo.crear).toHaveBeenCalledWith(
+      expect.objectContaining({ latitud: -32.89, longitud: -68.85 }),
+      USUARIO,
+    );
   });
 
   it('si reemplaza avisos finalizados de la mascota, deja constancia de cada baja', async () => {

@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   coordenadasDeMapsUrl,
+  distanciaAproximadaKm,
   distanciaKm,
   distanciaKmTexto,
+  puntoAproximado,
   esLinkCortoDeMaps,
   resolverCoordenadasDeMapsUrl,
 } from '../../../src/shared/geo';
@@ -117,5 +119,40 @@ describe('distanciaKmTexto', () => {
   it('devuelve null si falta alguna de las dos ubicaciones', () => {
     expect(distanciaKmTexto(null, { latitud: 1, longitud: 2 })).toBeNull();
     expect(distanciaKmTexto({ latitud: 1, longitud: 2 }, null)).toBeNull();
+  });
+});
+
+describe('ubicación aproximada', () => {
+  const CASA = { latitud: -32.889123, longitud: -68.845678 };
+
+  it('mueve el punto a una cuadrícula de alrededor de 1 km', () => {
+    const punto = puntoAproximado(CASA);
+
+    expect(punto).toEqual({ latitud: -32.89, longitud: -68.85 });
+    expect(distanciaKm(CASA, punto)).toBeLessThan(0.8);
+  });
+
+  it.each([
+    [0, 2],
+    [1.9, 2],
+    [2.1, 5],
+    [9, 10],
+    [37, 50],
+    [180, 200],
+    [630, 700],
+  ])('a %s km dice «menos de %s km»', (km, tope) => {
+    const punto = puntoAproximado(CASA);
+    const lejos = { latitud: punto.latitud + km / 111.19, longitud: punto.longitud };
+
+    expect(distanciaAproximadaKm(lejos, CASA)).toBe(tope);
+  });
+
+  it('dos casas de la misma zona dan lo mismo desde cualquier lado', () => {
+    const vecina = { latitud: CASA.latitud + 0.003, longitud: CASA.longitud - 0.002 };
+
+    for (const desde of [-32.95, -32.9, -32.87, -32.8]) {
+      const usuario = { latitud: desde, longitud: -68.83 };
+      expect(distanciaAproximadaKm(usuario, vecina)).toBe(distanciaAproximadaKm(usuario, CASA));
+    }
   });
 });

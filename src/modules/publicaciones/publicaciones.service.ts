@@ -1,7 +1,13 @@
 import { AppError } from '../../middlewares/errorHandler';
 import { esPublicacionAntigua } from '../../shared/alertasRefugio';
 import { esMascotaDelAmbito, esMascotaPropia, type Ambito } from '../../shared/ambito';
-import { distanciaKm, resolverCoordenadasDeMapsUrl, type Coordenadas } from '../../shared/geo';
+import {
+  distanciaAproximadaKm,
+  distanciaKm,
+  puntoAproximado,
+  resolverCoordenadasDeMapsUrl,
+  type Coordenadas,
+} from '../../shared/geo';
 import { registrarAuditoria } from '../../shared/logAuditoria';
 import * as favoritos from '../favoritos/favoritos.service';
 import * as notificaciones from '../notificaciones/notificaciones.service';
@@ -120,8 +126,7 @@ export async function crearPublicacion(
         titulo: mascota.nombre ?? 'Mascota en adopción',
         descripcion: datos.descripcion,
         ubicacion: datos.ubicacion,
-        latitud: datos.latitud ?? null,
-        longitud: datos.longitud ?? null,
+        ...coordenadasParaGuardar(datos),
         requisitos: datos.requisitos,
         personalidad: datos.personalidad,
         imagenes,
@@ -378,8 +383,7 @@ export async function editarPublicacion(
       {
         descripcion: datos.descripcion,
         ubicacion: datos.ubicacion,
-        latitud: datos.latitud ?? null,
-        longitud: datos.longitud ?? null,
+        ...coordenadasParaGuardar(datos),
         requisitos: datos.requisitos,
         personalidad: datos.personalidad,
         imagenes,
@@ -638,6 +642,16 @@ function estadoVigente(publicacion: PublicacionConRelaciones) {
   return estado ? { id: estado.id, nombre: estado.nombre } : null;
 }
 
+/** La ubicación del teléfono se guarda aproximada: la exacta no hace falta para nada. */
+function coordenadasParaGuardar(datos: { latitud?: number; longitud?: number }): {
+  latitud: number | null;
+  longitud: number | null;
+} {
+  const { latitud, longitud } = datos;
+  if (latitud === undefined || longitud === undefined) return { latitud: null, longitud: null };
+  return puntoAproximado({ latitud, longitud });
+}
+
 /** Galería de la publicación, o la foto de la mascota si no subió propias. */
 function imagenesDe(publicacion: PublicacionConRelaciones): string[] {
   return publicacion.imagenes.length > 0
@@ -645,13 +659,17 @@ function imagenesDe(publicacion: PublicacionConRelaciones): string[] {
     : [publicacion.mascota.imagenUrl].filter((url): url is string => Boolean(url));
 }
 
+type DistanciaDePublicacion = Pick<PublicacionFeedDto, 'distanciaKm' | 'distanciaAproximada'>;
+
+const SIN_DISTANCIA: DistanciaDePublicacion = { distanciaKm: null, distanciaAproximada: false };
+
 /** Requiere estado vigente de la mascota y de la publicación: quien llama ya lo filtró. */
 function aFeedDto(
   publicacion: PublicacionConRelaciones,
   enFavoritos: boolean,
   esPropia: boolean,
   puedeEditar: boolean,
-  distancia: number | null = null,
+  distancia: DistanciaDePublicacion = SIN_DISTANCIA,
 ): PublicacionFeedDto {
   const { mascota } = publicacion;
   const estado = mascota.historicoEstados[0]!.estadoMascota;
@@ -688,7 +706,7 @@ function aFeedDto(
     },
     refugio: mascota.refugio,
     publicadoPor: mascota.refugio ? null : publicacion.usuario,
-    distanciaKm: distancia,
+    ...distancia,
     enFavoritos,
     esPropia,
     puedeEditar,
@@ -729,26 +747,27 @@ export async function listarFeed(
 /**
  * Distancia en km entre las coordenadas del usuario y la ubicación de quien publicó: la
  * coordenada capturada en la publicación o, si no la tiene, el link de Maps del refugio
- * (resolviendo el link corto). Redondeada a un decimal. `null` si no hay ninguna ubicable.
+ * (resolviendo el link corto). La primera salió de un teléfono y se informa como rango; la del
+ * refugio es pública y va con un decimal. `null` si no hay ninguna ubicable.
  */
 async function distanciaHastaPublicacion(
   publicacion: PublicacionConRelaciones,
   usuario: Coordenadas,
-): Promise<number | null> {
+): Promise<DistanciaDePublicacion> {
   const { ubicacionLatitud, ubicacionLongitud } = publicacion;
-  const coordsPublicacion =
-    ubicacionLatitud !== null && ubicacionLongitud !== null
-      ? { latitud: Number(ubicacionLatitud), longitud: Number(ubicacionLongitud) }
-      : null;
+  if (ubicacionLatitud !== null && ubicacionLongitud !== null) {
+    const punto = { latitud: Number(ubicacionLatitud), longitud: Number(ubicacionLongitud) };
+    return { distanciaKm: distanciaAproximadaKm(usuario, punto), distanciaAproximada: true };
+  }
 
   const coordsRefugio = publicacion.mascota.refugio
     ? await resolverCoordenadasDeMapsUrl(publicacion.mascota.refugio.mapaUrl)
     : null;
 
-  const objetivo = coordsPublicacion ?? coordsRefugio;
-  if (!objetivo) return null;
+  if (!coordsRefugio) return SIN_DISTANCIA;
 
-  return Math.round(distanciaKm(usuario, objetivo) * 10) / 10;
+  const km = Math.round(distanciaKm(usuario, coordsRefugio) * 10) / 10;
+  return { distanciaKm: km, distanciaAproximada: false };
 }
 
 /** Ficha completa de una publicación, con el estado de favorito y de propiedad ya resueltos. */
@@ -777,7 +796,9 @@ export async function obtenerPublicacion(
 
   const favoritas = await repo.filtrarFavoritas(usuarioId, [publicacion.mascotaId]);
   const actor = { id: usuario.id, refugioId: usuario.refugioId };
-  const distancia = coordenadas ? await distanciaHastaPublicacion(publicacion, coordenadas) : null;
+  const distancia = coordenadas
+    ? await distanciaHastaPublicacion(publicacion, coordenadas)
+    : SIN_DISTANCIA;
 
   return aFeedDto(
     publicacion,

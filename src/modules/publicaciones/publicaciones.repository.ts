@@ -291,7 +291,8 @@ async function idsPorTexto(texto: string): Promise<number[]> {
 
 /**
  * Ids de publicaciones cuya coordenada capturada al publicar cae dentro del radio (km),
- * con la fórmula del semiverseno (Haversine). El `LEAST/GREATEST` evita que un error de
+ * con la fórmula del semiverseno (Haversine). Se mide contra el punto aproximado (ver
+ * `puntoAproximado`): achicando el radio de a poco se podría dar con el exacto. El `LEAST/GREATEST` evita que un error de
  * punto flotante saque al `acos` de su dominio.
  */
 async function idsPublicacionCerca(lat: number, lng: number, radioKm: number): Promise<number[]> {
@@ -304,9 +305,9 @@ async function idsPublicacionCerca(lat: number, lng: number, radioKm: number): P
       AND (
         6371 * acos(
           LEAST(1, GREATEST(-1,
-            cos(radians(${lat})) * cos(radians(publicacion_ubicacion_latitud)) *
-            cos(radians(publicacion_ubicacion_longitud) - radians(${lng})) +
-            sin(radians(${lat})) * sin(radians(publicacion_ubicacion_latitud))
+            cos(radians(${lat})) * cos(radians(round(publicacion_ubicacion_latitud, 2))) *
+            cos(radians(round(publicacion_ubicacion_longitud, 2)) - radians(${lng})) +
+            sin(radians(${lat})) * sin(radians(round(publicacion_ubicacion_latitud, 2)))
           ))
         )
       ) <= ${radioKm}
