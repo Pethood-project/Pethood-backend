@@ -1,6 +1,7 @@
 import { env } from '../../config/env';
 import { AppError } from '../../middlewares/errorHandler';
 import { registrarAuditoria } from '../../shared/logAuditoria';
+import { desconectarUsuario } from '../../websockets/emisor';
 import * as notificaciones from '../notificaciones/notificaciones.service';
 import { ESTADO_USUARIO, ROL_API, ROL_DB, rolApiADb, rolesDbAApi } from '../../shared/roles';
 import { listarDeRefugio, listarDeUsuario } from '../resenas/resenas.service';
@@ -123,13 +124,17 @@ export async function obtenerDetalleUsuario(adminId: number, id: number) {
 export async function verificarUsuario(adminId: number, usuarioId: number) {
   const usuario = await buscarUsuarioOFallar(usuarioId);
 
-  if (usuario.estado.nombre !== ESTADO_USUARIO.PENDIENTE) {
-    if (usuario.verificado) {
-      throw new AppError('USUARIO_YA_VERIFICADO', 'Este usuario ya está verificado.', 409);
-    }
+  if (usuario.verificado) {
+    throw new AppError('USUARIO_YA_VERIFICADO', 'Este usuario ya está verificado.', 409);
+  }
+
+  // Las cuentas de la app nacen Activas y sin verificar; Pendiente_Verificacion es la vuelta
+  // atrás de una verificación revocada.
+  const estadosVerificables: string[] = [ESTADO_USUARIO.PENDIENTE, ESTADO_USUARIO.ACTIVO];
+  if (!estadosVerificables.includes(usuario.estado.nombre)) {
     throw new AppError(
       'ESTADO_INVALIDO',
-      'Solo se puede verificar a un usuario en revisión (Pendiente_Verificacion).',
+      'Solo se puede verificar a un usuario activo o en revisión.',
       409,
     );
   }
@@ -255,6 +260,7 @@ export async function suspenderUsuario(adminId: number, usuarioId: number, motiv
 
   const estadoSuspendido = await repo.buscarEstadoUsuarioPorNombre(ESTADO_USUARIO.SUSPENDIDO);
   const actualizado = await repo.cambiarEstadoUsuario(usuarioId, adminId, estadoSuspendido.id);
+  desconectarUsuario(usuarioId);
 
   await registrarAuditoria({
     usuarioId: adminId,
@@ -311,6 +317,7 @@ export async function bajaUsuario(adminId: number, usuarioId: number, motivo: st
 
   const estadoInactivo = await repo.buscarEstadoUsuarioPorNombre(ESTADO_USUARIO.INACTIVO);
   const actualizado = await repo.darDeBajaUsuario(usuarioId, adminId, estadoInactivo.id);
+  desconectarUsuario(usuarioId);
 
   await registrarAuditoria({
     usuarioId: adminId,

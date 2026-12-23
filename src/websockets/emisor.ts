@@ -131,6 +131,14 @@ export function estaEnSalaChat(usuarioId: number, chatId: number): boolean {
   return false;
 }
 
+/**
+ * Corta todos los sockets de una persona. El handshake se valida una sola vez: sin esto, quien
+ * fue suspendido o cambió la contraseña seguiría recibiendo mensajes con la conexión ya abierta.
+ */
+export function desconectarUsuario(usuarioId: number): void {
+  io?.in(salaUsuario(usuarioId)).disconnectSockets(true);
+}
+
 /** Notificación nueva de bandeja, a todos los dispositivos abiertos del destinatario. */
 export function emitirNotificacionNueva(
   usuarioId: number,

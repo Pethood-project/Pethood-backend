@@ -19,6 +19,7 @@ vi.mock('../../../../src/modules/auth/auth.repository', () => ({
 
 // El servicio real encola en BullMQ y sin Redis (como en el CI) se cuelga.
 vi.mock('../../../../src/modules/notificaciones/notificaciones.service');
+vi.mock('../../../../src/websockets/emisor');
 vi.mock('../../../../src/shared/logAuditoria', () => ({
   registrarAuditoria: vi.fn().mockResolvedValue(undefined),
 }));
@@ -39,7 +40,11 @@ import {
 } from '../../../../src/modules/auth/auth.service';
 import { limpiarIntentos } from '../../../../src/shared/rateLimit';
 import { limpiarCodigosReset } from '../../../../src/modules/auth/auth.resetStore';
+import { env } from '../../../../src/config/env';
+import * as notificaciones from '../../../../src/modules/notificaciones/notificaciones.service';
+import { verificarToken } from '../../../../src/shared/jwt';
 import * as r2 from '../../../../src/shared/r2';
+import { desconectarUsuario } from '../../../../src/websockets/emisor';
 
 const mockedRepo = vi.mocked(authRepo);
 
@@ -69,6 +74,7 @@ function usuarioFake(overrides: Partial<UsuarioConRoles> = {}): UsuarioConRoles 
     fechaNacimiento: new Date('1995-05-20'),
     googleId: null,
     verificado: false,
+    versionSesion: 0,
     imagenUrl: null,
     ubicacion: null,
     refugioId: null,
@@ -122,6 +128,8 @@ describe('auth.service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     limpiarCodigosReset();
+    env.NODE_ENV = 'test';
+    env.DEVOLVER_CODIGO_RECUPERACION = true;
     vi.mocked(r2.r2Habilitado).mockReturnValue(false);
     mockedRepo.buscarEstadoPorNombre.mockResolvedValue({
       id: 2,
@@ -275,7 +283,18 @@ describe('auth.service', () => {
     const resultado = await login({ email: 'ana@mail.com', password });
 
     expect(resultado.usuario.id).toBe(10);
-    expect(mockedRepo.reactivarCuenta).toHaveBeenCalledWith(10, 2, {});
+    expect(mockedRepo.reactivarCuenta).toHaveBeenCalledWith(10, 2);
+  });
+
+  it('login firma el token con la versión de sesión de la cuenta', async () => {
+    const hash = await (await import('bcrypt')).hash('secreto123', 4);
+    mockedRepo.buscarPorEmail.mockResolvedValue(
+      usuarioFake({ contrasena: hash, versionSesion: 3 }),
+    );
+
+    const { token } = await login({ email: 'ana@mail.com', password: 'secreto123' });
+
+    expect(verificarToken(token).versionSesion).toBe(3);
   });
 
   it('login no reactiva una cuenta dada de baja por un admin', async () => {
@@ -313,6 +332,11 @@ describe('auth.service', () => {
 
     expect(resultado.usuario.email).toBe('ana@gmail.com');
     expect(mockedRepo.crearUsuarioConRol).toHaveBeenCalledOnce();
+    // La identidad la verifica un administrador con DNI y selfie (spec 002.1), no Google.
+    expect(mockedRepo.crearUsuarioConRol).toHaveBeenCalledWith(
+      expect.objectContaining({ verificado: false }),
+      3,
+    );
   });
 
   it('login con Google vincula la cuenta si el email ya existe', async () => {
@@ -329,6 +353,23 @@ describe('auth.service', () => {
     });
 
     expect(resultado.usuario.id).toBe(10);
+    expect(mockedRepo.vincularGoogleId).toHaveBeenCalledWith(10, 'sub-google', undefined);
+  });
+
+  it('vincular Google no pisa la foto que la persona ya tenía', async () => {
+    const existente = usuarioFake({ imagenUrl: 'https://cdn.test/propia.jpg' });
+    mockedRepo.buscarPorGoogleId.mockResolvedValue(null);
+    mockedRepo.buscarPorEmail.mockResolvedValue(existente);
+    mockedRepo.vincularGoogleId.mockResolvedValue({ ...existente, googleId: 'sub-google' });
+
+    await loginConGoogle({
+      googleId: 'sub-google',
+      email: 'ana@mail.com',
+      nombre: 'Ana',
+      apellido: 'Perez',
+      imagenUrl: 'https://google.test/foto.jpg',
+    });
+
     expect(mockedRepo.vincularGoogleId).toHaveBeenCalledWith(10, 'sub-google', undefined);
   });
 
@@ -357,7 +398,7 @@ describe('auth.service', () => {
     });
 
     expect(resultado.usuario.email).toBe('ana@gmail.com');
-    expect(mockedRepo.reactivarCuenta).toHaveBeenCalledWith(10, 2, {});
+    expect(mockedRepo.reactivarCuenta).toHaveBeenCalledWith(10, 2);
     expect(mockedRepo.crearUsuarioConRol).not.toHaveBeenCalled();
   });
 
@@ -457,33 +498,23 @@ describe('auth.service', () => {
     });
   });
 
-  it('registrar reactiva una cuenta dada de baja por el mismo usuario', async () => {
-    const dadaDeBaja = usuarioDadoDeBaja({ contrasena: null, googleId: 'sub-google' });
-    const reactivada = usuarioFake();
+  it('registrar con el email de una cuenta dada de baja no la reactiva ni la toca', async () => {
+    mockedRepo.buscarPorEmail.mockResolvedValue(usuarioDadoDeBaja());
+    mockedRepo.reactivarCuenta.mockResolvedValue(usuarioFake());
 
-    mockedRepo.buscarPorEmail.mockResolvedValue(dadaDeBaja);
-    mockedRepo.reactivarCuenta.mockResolvedValue(reactivada);
-
-    const resultado = await registrar({
-      nombre: 'Ana',
-      apellido: 'Perez',
-      email: 'ana@mail.com',
-      password: 'secreto123',
-      fechaNacimiento: '20/05/1995',
-      telefono: '2615123456',
-      rol: ROL_API.ADOPTANTE,
-    });
-
-    expect(resultado.usuario.id).toBe(10);
-    expect(mockedRepo.reactivarCuenta).toHaveBeenCalledWith(
-      10,
-      2,
-      expect.objectContaining({
-        nombre: 'Ana',
-        apellido: 'Perez',
+    await expect(
+      registrar({
+        nombre: 'Otra',
+        apellido: 'Persona',
+        email: 'ana@mail.com',
+        password: 'secreto123',
+        fechaNacimiento: '20/05/1995',
         telefono: '2615123456',
+        rol: ROL_API.ADOPTANTE,
       }),
-    );
+    ).rejects.toMatchObject({ codigo: 'EMAIL_DUPLICADO', httpStatus: 409 });
+
+    expect(mockedRepo.reactivarCuenta).not.toHaveBeenCalled();
     expect(mockedRepo.crearUsuarioConRol).not.toHaveBeenCalled();
   });
 
@@ -496,7 +527,7 @@ describe('auth.service', () => {
     expect(resultado.codigo).toBeUndefined();
   });
 
-  it('recuperar genera un código cuando el usuario existe', async () => {
+  it('recuperar devuelve el código solo con la variable explícita', async () => {
     mockedRepo.buscarPorEmail.mockResolvedValue(usuarioFake());
 
     const resultado = await solicitarRecuperacion({ email: 'ana@mail.com' });
@@ -504,16 +535,75 @@ describe('auth.service', () => {
     expect(resultado.codigo).toMatch(/^\d{6}$/);
   });
 
+  it('recuperar no devuelve ni escribe en consola el código sin la variable', async () => {
+    env.DEVOLVER_CODIGO_RECUPERACION = false;
+    const consola = vi.spyOn(console, 'info').mockImplementation(() => undefined);
+    mockedRepo.buscarPorEmail.mockResolvedValue(usuarioFake());
+
+    const resultado = await solicitarRecuperacion({ email: 'ana@mail.com' });
+
+    expect(resultado.codigo).toBeUndefined();
+    expect(consola).not.toHaveBeenCalled();
+    consola.mockRestore();
+  });
+
+  it('recuperar no devuelve el código en producción aunque la variable esté activa', async () => {
+    env.NODE_ENV = 'production';
+    mockedRepo.buscarPorEmail.mockResolvedValue(usuarioFake());
+
+    const resultado = await solicitarRecuperacion({ email: 'ana@mail.com' });
+
+    expect(resultado.codigo).toBeUndefined();
+  });
+
   it('resetear cambia la contraseña con un código válido', async () => {
-    const usuario = usuarioFake();
-    mockedRepo.buscarPorEmail.mockResolvedValue(usuario);
-    mockedRepo.buscarPorId.mockResolvedValue(usuario);
-    mockedRepo.actualizarContrasena.mockResolvedValue(undefined);
+    mockedRepo.buscarPorEmail.mockResolvedValue(usuarioFake());
 
     const { codigo } = await solicitarRecuperacion({ email: 'ana@mail.com' });
     await resetearPassword({ email: 'ana@mail.com', codigo: codigo!, password: 'nuevaClave1' });
 
     expect(mockedRepo.actualizarContrasena).toHaveBeenCalledWith(10, expect.any(String));
+    expect(desconectarUsuario).toHaveBeenCalledWith(10);
+  });
+
+  it('quien dio de baja su cuenta la recupera con el código y el login la reactiva', async () => {
+    let cuenta = usuarioDadoDeBaja({ contrasena: null });
+    mockedRepo.buscarPorEmail.mockImplementation(async () => cuenta);
+    mockedRepo.actualizarContrasena.mockImplementation(async (_id, hash) => {
+      cuenta = { ...cuenta, contrasena: hash };
+    });
+    mockedRepo.reactivarCuenta.mockResolvedValue(usuarioFake());
+
+    const { codigo } = await solicitarRecuperacion({ email: 'ana@mail.com' });
+    await resetearPassword({ email: 'ana@mail.com', codigo: codigo!, password: 'nuevaClave1' });
+    expect(mockedRepo.reactivarCuenta).not.toHaveBeenCalled();
+
+    const sesion = await login({ email: 'ana@mail.com', password: 'nuevaClave1' });
+
+    expect(sesion.usuario.id).toBe(10);
+    expect(mockedRepo.reactivarCuenta).toHaveBeenCalledWith(10, 2);
+  });
+
+  it('recuperar no manda código a una cuenta dada de baja por un admin', async () => {
+    mockedRepo.buscarPorEmail.mockResolvedValue(usuarioDadoDeBaja({ usuarioBaja: 99 }));
+
+    const resultado = await solicitarRecuperacion({ email: 'ana@mail.com' });
+
+    expect(resultado.codigo).toBeUndefined();
+    expect(notificaciones.enviarMailDirecto).not.toHaveBeenCalled();
+  });
+
+  it('resetear rechaza el código si la cuenta se suspendió después de pedirlo', async () => {
+    mockedRepo.buscarPorEmail.mockResolvedValueOnce(usuarioFake());
+    const { codigo } = await solicitarRecuperacion({ email: 'ana@mail.com' });
+    mockedRepo.buscarPorEmail.mockResolvedValue(
+      usuarioFake({ estado: estadoUsuario(ESTADO_USUARIO.SUSPENDIDO, 3) }),
+    );
+
+    await expect(
+      resetearPassword({ email: 'ana@mail.com', codigo: codigo!, password: 'nuevaClave1' }),
+    ).rejects.toMatchObject({ codigo: 'CODIGO_INVALIDO', httpStatus: 400 });
+    expect(mockedRepo.actualizarContrasena).not.toHaveBeenCalled();
   });
 
   it('resetear rechaza un código inválido', async () => {

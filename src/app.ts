@@ -1,8 +1,10 @@
 import express from 'express';
 import cors from 'cors';
+import helmet from 'helmet';
 import { apiRouter } from './routes';
 import { errorHandler } from './middlewares/errorHandler';
 import { env } from './config/env';
+import { opcionesCors } from './shared/origenes';
 import { DIRECTORIO_UPLOADS, RUTA_PUBLICA_ARCHIVOS } from './shared/storage';
 import { esRutaPrivada, normalizarRutaArchivo, verificarFirma } from './shared/urlFirmada';
 
@@ -10,7 +12,9 @@ export const app = express();
 
 app.set('trust proxy', env.TRUST_PROXY);
 
-app.use(cors());
+// `cross-origin`: el panel está en otro dominio y muestra las fotos con <img>.
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(cors(opcionesCors));
 app.use(express.json());
 
 // Archivos subidos (fotos de mascotas, etc.). Va antes del router para que no lo

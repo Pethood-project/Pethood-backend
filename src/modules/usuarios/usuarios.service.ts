@@ -6,6 +6,7 @@ import type { Ambito } from '../../shared/ambito';
 import { direccionDesdeCampos, geocodificarDireccion } from '../../shared/geocoding';
 import { resolverCoordenadasDeMapsUrl } from '../../shared/geo';
 import { persistirImagenPerfil } from '../../shared/imagenPerfil';
+import { firmarToken } from '../../shared/jwt';
 import { registrarAuditoria } from '../../shared/logAuditoria';
 import { estaBloqueado, registrarFallo } from '../../shared/rateLimit';
 import { ESTADO_USUARIO, ROL_DB, rolesDbAApi } from '../../shared/roles';
@@ -23,6 +24,7 @@ import type {
   UbicacionGeocodificadaDto,
 } from './usuarios.dto';
 import { aRefugioDeSesion } from '../../shared/refugioSesion';
+import { desconectarUsuario } from '../../websockets/emisor';
 import type { UsuarioPerfil } from './usuarios.repository';
 import * as repo from './usuarios.repository';
 
@@ -287,7 +289,14 @@ export async function previewUbicacion(
   return ubicacion;
 }
 
-export async function cambiarPassword(usuarioId: number, body: CambiarPasswordBody): Promise<void> {
+/**
+ * Cambia la contraseña y corta todas las sesiones abiertas. Devuelve un token nuevo para que el
+ * dispositivo desde el que se cambió siga adentro.
+ */
+export async function cambiarPassword(
+  usuarioId: number,
+  body: CambiarPasswordBody,
+): Promise<{ token: string }> {
   const usuario = await repo.buscarHashContrasena(usuarioId);
   if (!usuario) {
     throw new AppError('NO_AUTENTICADO', 'No encontramos tu sesión.', 401);
@@ -305,7 +314,8 @@ export async function cambiarPassword(usuarioId: number, body: CambiarPasswordBo
   }
 
   const hash = await bcrypt.hash(body.passwordNueva, BCRYPT_COST);
-  await repo.actualizarContrasena(usuarioId, hash);
+  const actualizado = await repo.actualizarContrasena(usuarioId, hash);
+  desconectarUsuario(usuarioId);
 
   await registrarAuditoria({
     usuarioId,
@@ -324,12 +334,20 @@ export async function cambiarPassword(usuarioId: number, body: CambiarPasswordBo
     canal: { mail: true, push: true },
     usuarioAlta: usuarioId,
   });
+
+  return {
+    token: firmarToken({
+      usuarioId,
+      email: actualizado.email,
+      roles: rolesDbAApi(actualizado.roles.map((vinculo) => vinculo.rol.nombre)),
+      versionSesion: actualizado.versionSesion,
+    }),
+  };
 }
 
 /**
  * HU-1.8. Misma baja para quien se registró con correo o con Google: el usuario queda
- * Inactivo, se cierran trámites abiertos y el perfil deja de verse. El cliente cierra
- * la sesión; el JWT no se invalida (regla 3).
+ * Inactivo, se cierran trámites abiertos, el perfil deja de verse y se cortan sus sesiones.
  */
 export async function darDeBajaCuenta(usuarioId: number): Promise<void> {
   const usuario = await repo.buscarPerfil(usuarioId);
@@ -365,6 +383,7 @@ export async function darDeBajaCuenta(usuarioId: number): Promise<void> {
     estadoCancelada.id,
     estadoCerrada.id,
   );
+  desconectarUsuario(usuarioId);
 
   // Las personas que esperaban respuesta de este usuario se enteran de por qué se cerró.
   await Promise.all(

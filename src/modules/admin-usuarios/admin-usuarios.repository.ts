@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../shared/prisma';
-import { datosBaja, datosModificacion } from '../../shared/auditoria';
+import { CORTAR_SESIONES, datosBaja, datosModificacion } from '../../shared/auditoria';
 import { estaAbierta } from '../../shared/requestStates';
 import { ROL_DB } from '../../shared/roles';
 
@@ -94,7 +94,7 @@ export function contarUsuariosActivosConRol(rolId: number, excluirUsuarioId?: nu
 export function cambiarEstadoUsuario(id: number, adminId: number, estadoId: number) {
   return prisma.usuario.update({
     where: { id },
-    data: { estadoId, ...datosModificacion(adminId) },
+    data: { estadoId, ...CORTAR_SESIONES, ...datosModificacion(adminId) },
     include: includeUsuario,
   });
 }
@@ -143,7 +143,7 @@ export async function revocarVerificacion(
 export function darDeBajaUsuario(id: number, adminId: number, estadoInactivoId: number) {
   return prisma.usuario.update({
     where: { id },
-    data: { estadoId: estadoInactivoId, ...datosBaja(adminId) },
+    data: { estadoId: estadoInactivoId, ...CORTAR_SESIONES, ...datosBaja(adminId) },
     include: includeUsuario,
   });
 }

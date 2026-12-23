@@ -94,8 +94,7 @@ export async function cambiarPassword(
     if (!req.usuario) {
       throw new AppError('NO_AUTENTICADO', 'Falta el token de autenticación', 401);
     }
-    await service.cambiarPassword(req.usuario.usuarioId, req.body as CambiarPasswordBody);
-    res.status(204).send();
+    res.json(await service.cambiarPassword(req.usuario.usuarioId, req.body as CambiarPasswordBody));
   } catch (error) {
     next(error);
   }

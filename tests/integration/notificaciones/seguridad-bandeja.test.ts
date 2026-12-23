@@ -9,7 +9,11 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import { errorHandler } from '../../../src/middlewares/errorHandler';
 import { notificacionesRouter } from '../../../src/modules/notificaciones/notificaciones.routes';
 import * as repo from '../../../src/modules/notificaciones/notificaciones.repository';
+import * as authRepo from '../../../src/modules/auth/auth.repository';
 import { firmarToken } from '../../../src/shared/jwt';
+import { sesionEnBase } from '../../helpers/sesion';
+
+vi.mock('../../../src/modules/auth/auth.repository');
 
 vi.mock('../../../src/modules/notificaciones/notificaciones.repository');
 vi.mock('../../../src/shared/colaNotificaciones');
@@ -53,6 +57,7 @@ afterAll(() => {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(authRepo.buscarSesion).mockResolvedValue(sesionEnBase());
 });
 
 describe('la notificación es del DUEÑO — nadie más la ve ni la toca', () => {

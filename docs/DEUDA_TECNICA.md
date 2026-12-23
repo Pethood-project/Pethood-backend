@@ -898,3 +898,26 @@ contar la fila vigente (la más nueva por solicitud). Si son entradas por perío
 panel y el comentario. Con la causa en `solicitud_estado_motivo` ya se pueden armar métricas
 claras de rechazos, cancelaciones y cierres.
 
+## 48. Cuentas de Google que ya quedaron con la identidad «verificada» — Media
+
+**Qué pasa.** Hasta el 2026-12-23, entrar o vincular con Google ponía `usuario_verificado = true` sin
+revisar DNI ni selfie. Ya no lo hace, pero las cuentas marcadas antes conservan la marca.
+
+**Pendiente (decisión del equipo).** Pasarlas a no verificadas para que suban la documentación. Son
+las que tienen `usuario_google_id`, `usuario_verificado = true` y no tienen `usuario_dni_imagen_url`
+ni `usuario_selfie_url`.
+
+## 49. El registro no confirma el email — Media
+
+**Qué pasa.** HU-1.1 pide un email de confirmación y la cuenta nace usable sin él. Alguien puede
+registrarse con el email de otra persona y dejarle puesta una contraseña; si después el dueño entra
+con Google, se vincula a esa misma cuenta y la contraseña ajena sigue sirviendo.
+
+**Arreglo.** Confirmar el email con un código al registrarse o, como mínimo, borrar la contraseña al
+vincular Google con una cuenta cuyo email nunca se confirmó.
+
+## 50. Avisos de seguridad pendientes en dependencias — Media
+
+`zod` 3 en el backend (la corrección es zod 4, versión mayor) y las herramientas de Expo en
+`apps/mobile`, que está atrasada respecto de lo que pide su SDK (`npx expo install --check`):
+actualizarla exige probar en un teléfono.

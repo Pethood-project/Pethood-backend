@@ -5,12 +5,13 @@
  * `handshake.auth.token`, que es donde socket.io lo espera y —a diferencia de la query
  * string— no termina escrito en los logs de acceso ni en el historial de proxies.
  *
- * Se verifica con el MISMO `verificarToken` que el middleware REST: un solo lugar donde vive
- * la verdad sobre qué token es válido.
+ * Se verifica con la MISMA `validarSesion` que el middleware REST: un solo lugar donde vive
+ * la verdad sobre qué sesión es válida.
  */
 import type { Server, Socket } from 'socket.io';
 import jwt from 'jsonwebtoken';
-import { verificarToken } from '../shared/jwt';
+import { AppError } from '../middlewares/errorHandler';
+import { validarSesion } from '../modules/auth/auth.sesion';
 import { EVENTOS } from './eventos';
 
 /** Datos que quedan colgados del socket una vez autenticado. */
@@ -36,7 +37,7 @@ function tokenDelHandshake(socket: Socket): string | undefined {
  * Middleware de conexión. Rechazar acá cierra el socket antes de que exista: el cliente
  * recibe `connect_error` y no llega a emitir nada.
  */
-export function autenticarSocket(socket: Socket, next: (err?: Error) => void): void {
+export async function autenticarSocket(socket: Socket, next: (err?: Error) => void): Promise<void> {
   const token = tokenDelHandshake(socket);
 
   if (!token) {
@@ -45,11 +46,11 @@ export function autenticarSocket(socket: Socket, next: (err?: Error) => void): v
   }
 
   try {
-    const payload = verificarToken(token);
+    const { usuario } = await validarSesion(token);
     const decodificado = jwt.decode(token);
 
     const datos: DatosSocket = {
-      usuarioId: payload.usuarioId,
+      usuarioId: usuario.usuarioId,
       expiraEn:
         typeof decodificado === 'object' && decodificado !== null
           ? (decodificado as jwt.JwtPayload).exp
@@ -57,10 +58,13 @@ export function autenticarSocket(socket: Socket, next: (err?: Error) => void): v
     };
 
     socket.data = datos;
-    next();
-  } catch {
-    next(new Error('NO_AUTENTICADO'));
+  } catch (error) {
+    if (!(error instanceof AppError)) console.error('No se pudo validar el socket:', error);
+    next(new Error(error instanceof AppError ? error.codigo : 'ERROR_INTERNO'));
+    return;
   }
+
+  next();
 }
 
 /**
@@ -101,5 +105,5 @@ export function programarVencimiento(socket: Socket): void {
 
 /** Aplica la autenticación a todas las conexiones del servidor. */
 export function instalarAutenticacion(io: Server): void {
-  io.use(autenticarSocket);
+  io.use((socket, next) => void autenticarSocket(socket, next));
 }

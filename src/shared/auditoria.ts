@@ -24,6 +24,9 @@ export function datosModificacion(usuarioId: number) {
   };
 }
 
+/** Para el `data` de un update de Usuario: deja sin efecto los tokens ya emitidos. */
+export const CORTAR_SESIONES = { versionSesion: { increment: 1 } } as const;
+
 export function datosBaja(usuarioId: number) {
   return {
     usuarioBaja: usuarioId,

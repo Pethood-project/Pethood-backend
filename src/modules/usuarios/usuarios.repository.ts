@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma';
-import { datosAlta, datosBaja, datosModificacion } from '../../shared/auditoria';
+import { CORTAR_SESIONES, datosAlta, datosBaja, datosModificacion } from '../../shared/auditoria';
 import { AppError } from '../../middlewares/errorHandler';
 import type { Ambito } from '../../shared/ambito';
 import { estaAbierta } from '../../shared/requestStates';
@@ -200,12 +200,19 @@ export async function actualizarUbicacion(
   });
 }
 
-export async function actualizarContrasena(usuarioId: number, hash: string): Promise<void> {
-  await prisma.usuario.update({
+/** Cambia la contraseña, corta las sesiones abiertas y devuelve lo necesario para firmar otra. */
+export async function actualizarContrasena(usuarioId: number, hash: string) {
+  return prisma.usuario.update({
     where: { id: usuarioId },
     data: {
       contrasena: hash,
+      ...CORTAR_SESIONES,
       ...datosModificacion(usuarioId),
+    },
+    select: {
+      email: true,
+      versionSesion: true,
+      roles: { where: { fechaBaja: null }, select: { rol: { select: { nombre: true } } } },
     },
   });
 }
@@ -326,7 +333,7 @@ export async function darDeBajaCuenta(
 
     await tx.usuario.update({
       where: { id: usuarioId },
-      data: { estadoId: estadoInactivoId, ...baja },
+      data: { estadoId: estadoInactivoId, ...CORTAR_SESIONES, ...baja },
     });
 
     return cerradasDeOtros;

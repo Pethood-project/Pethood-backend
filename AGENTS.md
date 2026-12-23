@@ -14,6 +14,7 @@ Plataforma híbrida de gestión de adopción de mascotas que conecta **adoptante
 - `docs/ROADMAP.md` — plan de desarrollo por fases y dependencias entre módulos.
 - `docs/ARQUITECTURA.md` — árbol de directorios de este repo y de `pethood-frontend`, convención de branches.
 - `docs/specs/` — una spec aprobada por módulo antes de codificarlo.
+- `docs/DESPLIEGUE.md` — variables y pasos manuales pendientes para el entorno local y para Render. Leerlo antes de unir a `main` o desplegar.
 - `docs/DEUDA_TECNICA.md` — lo que sabemos que está a medias o postergado, en **los dos repos**. Consultarlo antes de "arreglar" algo que parece roto: puede ser una decisión tomada y anotada. Si la deuda es de un módulo va en su contrato de API; acá sólo la transversal.
 
 No se leen completas en cada cambio: consultá solo lo que la tarea toque.
@@ -23,6 +24,7 @@ No se leen completas en cada cambio: consultá solo lo que la tarea toque.
 - Creás un módulo o directorio nuevo → mirá el árbol de directorios en `docs/ARQUITECTURA.md`.
 - Dudás en prioridades o dependencias entre módulos → `docs/ROADMAP.md`.
 - Encontrás algo que parece un bug o una decisión rara → fijate primero en `docs/DEUDA_TECNICA.md`; y si dejás deuda nueva, anotala ahí antes de cerrar el PR.
+- Agregás una variable de entorno, una migración o un paso manual, o preparás un pase a `main` → `docs/DESPLIEGUE.md`; avisá a quien lo hace los puntos que sigan sin tildar.
 - Duda sobre un principio no negociable → `docs/CONSTITUTION.md` (sus reglas operativas ya viven resumidas en «Reglas transversales», más abajo).
 
 ## Arquitectura general del proyecto
@@ -47,7 +49,7 @@ Dos frontends distintos consumiendo **una única API REST** de este backend. El 
 
 1. **Auditoría obligatoria en todas las entidades**: `usuario_alta`, `fecha_alta`, `usuario_modificacion`, `fecha_modificacion`, `usuario_baja`, `fecha_baja`. Bajas siempre lógicas, nunca DELETE físico (excepciones: `Mensaje` tiene alta y baja lógica —la del autor al eliminarlo— pero nunca modificación; `Historia_Clinica` nunca se actualiza).
 2. **RBAC** vía middleware. Roles: administrador global, refugio (validado/no validado), adoptante.
-3. **Sesión stateless con JWT**, sin sesiones server-side.
+3. **Sesión stateless con JWT**, sin sesiones server-side. El token solo identifica: estado, roles y versión de sesión se leen de la base en cada pedido (`modules/auth/auth.sesion.ts`), nunca del token.
 4. **Compresión asíncrona de imágenes** en middleware antes de persistir cualquier archivo multimedia.
 5. **Validación de campos estricta**: DNI 7-8 dígitos numéricos, email con `@` y dominio, nombres solo alfabéticos, imágenes/documentos ≤5MB, fechas nunca vacías/cero/negativas.
 6. **Feedback visual** (toasts, voseo rioplatense) y modales de confirmación en acciones críticas.
@@ -114,6 +116,7 @@ prisma/schema.prisma     # fuente de verdad física del modelo
 - `service.ts` nunca importa Prisma directamente — todo acceso a datos pasa por `repository.ts` del mismo módulo, para poder testear el service mockeando el repository.
 - Reglas de negocio (quotas, transiciones de estado, chat tras interacción) viven en servicios, nunca en el controller ni solo en el frontend.
 - Cron jobs en `jobs/`, testeables sin levantar el servidor HTTP.
+- **Tests:** ninguno usa servicios reales (base, Redis, mail, internet) ni el `.env` local. `vitest.config.mts` los corre con `.env.example`, en UTC y sin base ni Redis, igual que el CI, y `tests/setup.ts` simula la cola de push y mail. Un test que corta a los 5 segundos casi siempre está esperando un servicio sin simular: se simula, no se sube el tiempo límite. Antes de subir, correr lo mismo que el CI: `format:check`, `lint`, `tsc --noEmit`, `build` y `test`.
 - Operaciones críticas escriben en `LogAuditoria`.
 - Prisma: modificar `schema.prisma` → `npx prisma migrate dev --name descripcion` → actualizar `docs/MODELO_DATOS.md` si cambia el modelo conceptual.
 - Nunca commitear `.env`; mantener `.env.example` al día.

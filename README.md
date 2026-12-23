@@ -60,17 +60,21 @@ npm run dev
 
 ## Variables de entorno
 
+> Antes de pasar a producción, o si actualizaste y algo dejó de andar: [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md).
+
 | Variable | Requerida | Descripción |
 | --- | --- | --- |
 | `DATABASE_URL` | Sí | URL de conexión a PostgreSQL |
 | `PORT` | No | Puerto del servidor (default: 3000) |
 | `JWT_SECRET` | Sí | Secreto para firmar tokens JWT |
 | `JWT_EXPIRES_IN` | No | Expiración del token (default: 7d) |
-| `NODE_ENV` | No | `development` / `production` |
+| `NODE_ENV` | No | `development` / `production`. En un servidor público, siempre `production` |
+| `DEVOLVER_CODIGO_RECUPERACION` | No | `true` solo en desarrollo: `/auth/recuperar` devuelve el código. Se ignora en producción |
 | `GOOGLE_CLIENT_ID` | No | Client ID de Google OAuth |
 | `GOOGLE_CLIENT_SECRET` | No | Client Secret de Google OAuth |
 | `GOOGLE_REDIRECT_URI` | No | URI de callback para OAuth web |
-| `FRONTEND_WEB_URL` | No | URL del panel web-admin (default: localhost:3001) |
+| `FRONTEND_WEB_URL` | En producción | URL del panel web-admin (default: localhost:3001). También es el sitio que CORS autoriza |
+| `CORS_ORIGENES` | No | Otros sitios que pueden usar la API desde el navegador, separados por coma |
 | `R2_ENABLED` | No | `true` para habilitar upload de fotos a R2 |
 | `R2_ACCOUNT_ID` | Cond. | Account ID de Cloudflare R2 |
 | `R2_ACCESS_KEY_ID` | Cond. | Access Key de R2 |

@@ -13,15 +13,15 @@
  */
 import type { Server as ServidorHttp } from 'node:http';
 import { Server } from 'socket.io';
+import { opcionesCors } from '../shared/origenes';
 import { instalarAutenticacion } from './auth';
 import { instalarGatewayDeChat } from './chat.gateway';
 import { desregistrarServidorSocket, registrarServidorSocket } from './emisor';
 
 export function iniciarWebsockets(servidorHttp: ServidorHttp): Server {
   const io = new Server(servidorHttp, {
-    // Mismo criterio que el `cors()` de app.ts: la app mobile no manda Origin y el panel web
-    // corre en otro puerto. La autorización real la hace el JWT del handshake, no el origen.
-    cors: { origin: '*' },
+    // La misma regla que app.ts. La autorización real la hace el JWT del handshake, no el origen.
+    cors: opcionesCors,
     path: '/socket.io',
   });
 
