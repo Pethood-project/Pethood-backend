@@ -2,6 +2,7 @@ import multer from 'multer';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { AppError } from './errorHandler';
 import { conTopeDeSubidas } from './limitar';
+import { corregirTipos } from './tipoReal';
 import { LIMITES } from '../shared/validation/limits';
 
 const MIME_PERMITIDOS = new Set(LIMITES.documento.formatos as readonly string[]);
@@ -33,7 +34,7 @@ export function uploadDocumento(campo: string): RequestHandler {
   return conTopeDeSubidas((req: Request, res: Response, next: NextFunction) => {
     upload.single(campo)(req, res, (err: unknown) => {
       if (!err) {
-        next();
+        corregirTipos(req, next);
         return;
       }
 

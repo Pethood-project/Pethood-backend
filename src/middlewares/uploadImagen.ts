@@ -2,6 +2,7 @@ import multer from 'multer';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { AppError } from './errorHandler';
 import { conTopeDeSubidas } from './limitar';
+import { corregirTipos } from './tipoReal';
 import { LIMITES } from '../shared/validation/limits';
 
 // Formatos y tamaño máximo según la tabla de validez de campos de REQUISITOS.md /
@@ -86,7 +87,7 @@ function manejarError(
   return conTopeDeSubidas((req: Request, res: Response, next: NextFunction) => {
     middleware(req, res, (err: unknown) => {
       if (!err) {
-        next();
+        corregirTipos(req, next);
         return;
       }
 

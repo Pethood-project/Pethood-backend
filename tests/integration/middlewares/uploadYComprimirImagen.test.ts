@@ -4,7 +4,8 @@ import sharp from 'sharp';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { comprimirImagen } from '../../../src/middlewares/comprimirImagen';
 import { errorHandler } from '../../../src/middlewares/errorHandler';
-import { uploadImagen } from '../../../src/middlewares/uploadImagen';
+import { uploadDocumento } from '../../../src/middlewares/uploadDocumento';
+import { uploadAdjuntosChatOpcional, uploadImagen } from '../../../src/middlewares/uploadImagen';
 
 describe('uploadImagen + comprimirImagen (integración)', () => {
   let server: Server;
@@ -14,6 +15,12 @@ describe('uploadImagen + comprimirImagen (integración)', () => {
     const app = express();
     app.post('/test', uploadImagen('imagen'), comprimirImagen, (req, res) => {
       res.json({ size: req.file?.size, mimetype: req.file?.mimetype });
+    });
+    app.post('/documento', uploadDocumento('documento'), comprimirImagen, (req, res) => {
+      res.json({ mimetype: req.file?.mimetype });
+    });
+    app.post('/chat', uploadAdjuntosChatOpcional('foto', 3), comprimirImagen, (req, res) => {
+      res.json({ tipos: (req.files as Express.Multer.File[]).map((f) => f.mimetype) });
     });
     app.use(errorHandler);
 
@@ -124,5 +131,83 @@ describe('uploadImagen + comprimirImagen (integración)', () => {
 
     expect(res.status).toBe(400);
     expect(body.error.codigo).toBe('VALIDACION');
+  });
+
+  describe('el tipo sale del contenido, no de lo que declara quien sube', () => {
+    const MP4 = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypisom0000isommp42')]);
+    const MOV = Buffer.concat([Buffer.from([0, 0, 0, 20]), Buffer.from('ftypqt  0000qt  ')]);
+    const HEIC = Buffer.concat([Buffer.from([0, 0, 0, 24]), Buffer.from('ftypheic0000mif1heic')]);
+    const WEBM = Buffer.from([0x1a, 0x45, 0xdf, 0xa3, 0x01, 0x00]);
+    const PDF = Buffer.from('%PDF-1.7\n1 0 obj');
+    const HTML = Buffer.from('<html><script>alert(1)</script></html>');
+
+    async function subir(ruta: string, campo: string, tipo: string, contenido: Buffer) {
+      const form = new FormData();
+      form.append(campo, new Blob([new Uint8Array(contenido)], { type: tipo }), 'archivo');
+      const res = await fetch(`${baseUrl}${ruta}`, { method: 'POST', body: form });
+      return { status: res.status, body: (await res.json()) as Record<string, never> };
+    }
+
+    it.each([
+      ['imagen', '/test', 'imagen', 'image/jpeg', HTML],
+      ['imagen HEIC renombrada', '/test', 'imagen', 'image/jpeg', HEIC],
+      ['pdf', '/documento', 'documento', 'application/pdf', HTML],
+      ['video', '/chat', 'foto', 'video/mp4', HTML],
+      ['video que en realidad es un pdf', '/chat', 'foto', 'video/mp4', PDF],
+      ['foto en un campo de imagen que es un video', '/test', 'imagen', 'image/jpeg', MP4],
+      ['archivo vacío', '/test', 'imagen', 'image/png', Buffer.alloc(0)],
+    ])('rechaza con 400: %s', async (_caso, ruta, campo, tipo, contenido) => {
+      const { status, body } = await subir(ruta, campo, tipo, contenido);
+
+      expect(status).toBe(400);
+      expect(body.error).toMatchObject({ codigo: 'ARCHIVO_INVALIDO' });
+    });
+
+    it('acepta un pdf real', async () => {
+      expect(await subir('/documento', 'documento', 'application/pdf', PDF)).toEqual({
+        status: 200,
+        body: { mimetype: 'application/pdf' },
+      });
+    });
+
+    it.each([
+      ['mp4', MP4, 'video/mp4'],
+      ['mov', MOV, 'video/quicktime'],
+      ['webm', WEBM, 'video/webm'],
+    ])('acepta un video %s y corrige el tipo mal declarado', async (_caso, contenido, real) => {
+      expect(await subir('/chat', 'foto', 'video/mp4', contenido)).toEqual({
+        status: 200,
+        body: { tipos: [real] },
+      });
+    });
+
+    it('acepta una foto png declarada como jpeg (pasa en algunos teléfonos)', async () => {
+      const png = await sharp({
+        create: { width: 20, height: 20, channels: 3, background: '#fff' },
+      })
+        .png()
+        .toBuffer();
+
+      expect(await subir('/test', 'imagen', 'image/jpeg', png)).toMatchObject({
+        status: 200,
+        body: { mimetype: 'image/png' },
+      });
+    });
+
+    it('una imagen dañada da un mensaje claro y no un error interno', async () => {
+      const entera = await sharp({
+        create: { width: 300, height: 300, channels: 3, background: '#a33' },
+      })
+        .png()
+        .toBuffer();
+
+      const { status, body } = await subir('/test', 'imagen', 'image/png', entera.subarray(0, 40));
+
+      expect(status).toBe(400);
+      expect(body.error).toMatchObject({
+        codigo: 'ARCHIVO_INVALIDO',
+        mensaje: expect.stringContaining('dañada'),
+      });
+    });
   });
 });

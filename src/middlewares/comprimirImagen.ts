@@ -1,6 +1,7 @@
 import sharp from 'sharp';
 import type { NextFunction, Request, Response } from 'express';
 import { AppError } from './errorHandler';
+import { archivosDe } from './tipoReal';
 import {
   parsearRecorte,
   parsearRotacion,
@@ -96,14 +97,7 @@ export async function comprimirImagen(
   _res: Response,
   next: NextFunction,
 ): Promise<void> {
-  // `upload.fields` deja `req.files` como objeto { campo: File[] }, no como array.
-  const archivosPorCampo =
-    req.files && !Array.isArray(req.files) ? Object.values(req.files).flat() : [];
-  const archivos = [
-    ...(req.file ? [req.file] : []),
-    ...(Array.isArray(req.files) ? req.files : []),
-    ...archivosPorCampo,
-  ];
+  const archivos = archivosDe(req);
 
   const unica = archivos.length === 1 ? archivos[0] : undefined;
 
@@ -127,6 +121,18 @@ export async function comprimirImagen(
 
     next();
   } catch (err) {
-    next(err);
+    if (err instanceof AppError) {
+      next(err);
+      return;
+    }
+    // `sharp` no pudo leerla: el problema es el archivo, no el servidor.
+    console.warn('Imagen ilegible:', err instanceof Error ? err.message : err);
+    next(
+      new AppError(
+        'ARCHIVO_INVALIDO',
+        'No pudimos leer la imagen: puede estar dañada. Probá con otra.',
+        400,
+      ),
+    );
   }
 }
