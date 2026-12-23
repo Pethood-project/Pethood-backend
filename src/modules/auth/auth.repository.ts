@@ -206,7 +206,6 @@ export async function vincularGoogleId(
     data: {
       googleId,
       imagenUrl,
-      verificado: true,
       usuarioModificacion: usuarioId,
       fechaModificacion: new Date(),
     },

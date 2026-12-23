@@ -123,13 +123,17 @@ export async function obtenerDetalleUsuario(adminId: number, id: number) {
 export async function verificarUsuario(adminId: number, usuarioId: number) {
   const usuario = await buscarUsuarioOFallar(usuarioId);
 
-  if (usuario.estado.nombre !== ESTADO_USUARIO.PENDIENTE) {
-    if (usuario.verificado) {
-      throw new AppError('USUARIO_YA_VERIFICADO', 'Este usuario ya está verificado.', 409);
-    }
+  if (usuario.verificado) {
+    throw new AppError('USUARIO_YA_VERIFICADO', 'Este usuario ya está verificado.', 409);
+  }
+
+  // Las cuentas de la app nacen Activas y sin verificar; Pendiente_Verificacion es la vuelta
+  // atrás de una verificación revocada.
+  const estadosVerificables: string[] = [ESTADO_USUARIO.PENDIENTE, ESTADO_USUARIO.ACTIVO];
+  if (!estadosVerificables.includes(usuario.estado.nombre)) {
     throw new AppError(
       'ESTADO_INVALIDO',
-      'Solo se puede verificar a un usuario en revisión (Pendiente_Verificacion).',
+      'Solo se puede verificar a un usuario activo o en revisión.',
       409,
     );
   }

@@ -358,7 +358,7 @@ export async function loginConGoogle(
     const vinculado = await authRepo.vincularGoogleId(
       vigente.id,
       perfil.googleId,
-      perfil.imagenUrl,
+      vigente.imagenUrl ? undefined : perfil.imagenUrl,
     );
     await registrarAuditoria({
       usuarioId: vinculado.id,
@@ -385,7 +385,8 @@ export async function loginConGoogle(
       email: perfil.email,
       googleId: perfil.googleId,
       imagenUrl: perfil.imagenUrl,
-      verificado: true,
+      // Google prueba el correo, no la identidad: eso lo hace un admin con DNI y selfie.
+      verificado: false,
       estadoId: estado.id,
     },
     rol.id,

@@ -122,8 +122,20 @@ const estadoPendiente = {
 } as UsuarioAdmin['estado'];
 
 describe('verificarUsuario', () => {
-  it('rechaza con ESTADO_INVALIDO si el usuario no está en Pendiente_Verificacion', async () => {
+  it('verifica a un usuario Activo sin verificar (así nacen las cuentas de la app)', async () => {
     mockedRepo.buscarUsuario.mockResolvedValue(usuarioFake());
+    mockedRepo.buscarEstadoUsuarioPorNombre.mockResolvedValue({ id: 2 } as never);
+    mockedRepo.verificarUsuario.mockResolvedValue(usuarioFake({ verificado: true }));
+
+    await service.verificarUsuario(1, 5);
+
+    expect(mockedRepo.verificarUsuario).toHaveBeenCalledWith(5, 1, 2);
+  });
+
+  it('rechaza con ESTADO_INVALIDO a un usuario suspendido', async () => {
+    mockedRepo.buscarUsuario.mockResolvedValue(
+      usuarioFake({ estado: { ...estadoPendiente, nombre: ESTADO_USUARIO.SUSPENDIDO } }),
+    );
 
     await expect(service.verificarUsuario(1, 5)).rejects.toMatchObject({
       codigo: 'ESTADO_INVALIDO',

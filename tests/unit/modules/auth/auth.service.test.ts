@@ -317,6 +317,11 @@ describe('auth.service', () => {
 
     expect(resultado.usuario.email).toBe('ana@gmail.com');
     expect(mockedRepo.crearUsuarioConRol).toHaveBeenCalledOnce();
+    // La identidad la verifica un administrador con DNI y selfie (spec 002.1), no Google.
+    expect(mockedRepo.crearUsuarioConRol).toHaveBeenCalledWith(
+      expect.objectContaining({ verificado: false }),
+      3,
+    );
   });
 
   it('login con Google vincula la cuenta si el email ya existe', async () => {
@@ -333,6 +338,23 @@ describe('auth.service', () => {
     });
 
     expect(resultado.usuario.id).toBe(10);
+    expect(mockedRepo.vincularGoogleId).toHaveBeenCalledWith(10, 'sub-google', undefined);
+  });
+
+  it('vincular Google no pisa la foto que la persona ya tenía', async () => {
+    const existente = usuarioFake({ imagenUrl: 'https://cdn.test/propia.jpg' });
+    mockedRepo.buscarPorGoogleId.mockResolvedValue(null);
+    mockedRepo.buscarPorEmail.mockResolvedValue(existente);
+    mockedRepo.vincularGoogleId.mockResolvedValue({ ...existente, googleId: 'sub-google' });
+
+    await loginConGoogle({
+      googleId: 'sub-google',
+      email: 'ana@mail.com',
+      nombre: 'Ana',
+      apellido: 'Perez',
+      imagenUrl: 'https://google.test/foto.jpg',
+    });
+
     expect(mockedRepo.vincularGoogleId).toHaveBeenCalledWith(10, 'sub-google', undefined);
   });
 
