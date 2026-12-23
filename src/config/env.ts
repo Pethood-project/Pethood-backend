@@ -13,6 +13,13 @@ const toBoolean = (value: unknown): boolean => {
   return false;
 };
 
+/** `"https://a.com/, https://b.com"` → `['https://a.com', 'https://b.com']`, como el header Origin. */
+const aOrigenes = (valor: string): string[] =>
+  valor
+    .split(',')
+    .map((origen) => origen.trim().replace(/\/+$/, ''))
+    .filter(Boolean);
+
 const envSchema = z.object({
   DATABASE_URL: z.string().url(),
   PORT: z.coerce.number().default(3000),
@@ -33,7 +40,10 @@ const envSchema = z.object({
   MP_REDIRECT_URI: z.preprocess(emptyToUndefined, z.string().url().optional()),
   // 32 bytes en base64: `node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"`
   MP_CLAVE_CIFRADO: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+  // URL del panel. Además de los redirects, es el sitio que CORS deja leer la API.
   FRONTEND_WEB_URL: z.string().url().default('http://localhost:3001'),
+  // Otros sitios que pueden leer la API desde el navegador, separados por coma.
+  CORS_ORIGENES: z.string().default('').transform(aOrigenes).pipe(z.array(z.string().url())),
   // Cloudflare R2: con R2_ENABLED=false el registro ignora la foto y no usa R2.
   // Con R2_ENABLED=true se exige el resto de keys; la foto se sube y se guarda el link.
   R2_ENABLED: z.preprocess(toBoolean, z.boolean()),
