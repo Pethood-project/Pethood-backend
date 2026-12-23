@@ -1,7 +1,7 @@
 import { env } from '../../config/env';
 import { AppError } from '../../middlewares/errorHandler';
 import { registrarAuditoria } from '../../shared/logAuditoria';
-import { desconectarUsuario } from '../../websockets/emisor';
+import { desconectarUsuario, sacarDeSalas } from '../../websockets/emisor';
 import * as notificaciones from '../notificaciones/notificaciones.service';
 import { ESTADO_USUARIO, ROL_API, ROL_DB, rolApiADb, rolesDbAApi } from '../../shared/roles';
 import { listarDeRefugio, listarDeUsuario } from '../resenas/resenas.service';
@@ -394,11 +394,11 @@ export async function gestionarRoles(adminId: number, usuarioId: number, body: R
     body.quitar.includes(ROL_API.MIEMBRO_REFUGIO) &&
     !body.agregar.includes(ROL_API.MIEMBRO_REFUGIO)
   ) {
-    await repo.desasignarRefugio(usuarioId, adminId);
+    sacarDeSalas(usuarioId, await repo.cambiarRefugio(usuarioId, null, adminId));
   }
 
   if (refugioDestino) {
-    await repo.asignarRefugio(usuarioId, refugioDestino.id, adminId);
+    sacarDeSalas(usuarioId, await repo.cambiarRefugio(usuarioId, refugioDestino.id, adminId));
 
     if (refugioDestino.estado.nombre === 'Pendiente_Verificacion') {
       await notificaciones.notificar({

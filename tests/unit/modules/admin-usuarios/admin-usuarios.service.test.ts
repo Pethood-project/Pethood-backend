@@ -16,8 +16,7 @@ vi.mock('../../../../src/modules/admin-usuarios/admin-usuarios.repository', () =
   buscarVinculoRolActivo: vi.fn(),
   agregarRol: vi.fn(),
   quitarRol: vi.fn(),
-  asignarRefugio: vi.fn(),
-  desasignarRefugio: vi.fn(),
+  cambiarRefugio: vi.fn(),
   resumenUsuario: vi.fn(),
   buscarRefugio: vi.fn(),
   buscarEstadoRefugioPorNombre: vi.fn(),
@@ -43,7 +42,7 @@ import * as repo from '../../../../src/modules/admin-usuarios/admin-usuarios.rep
 import { registrarAuditoria } from '../../../../src/shared/logAuditoria';
 import * as service from '../../../../src/modules/admin-usuarios/admin-usuarios.service';
 
-import { desconectarUsuario } from '../../../../src/websockets/emisor';
+import { desconectarUsuario, sacarDeSalas } from '../../../../src/websockets/emisor';
 import { notificar } from '../../../../src/modules/notificaciones/notificaciones.service';
 
 const mockedRepo = vi.mocked(repo);
@@ -333,7 +332,8 @@ describe('gestionarRoles — adoptante', () => {
     expect(mockedRepo.quitarRol).not.toHaveBeenCalled();
   });
 
-  it('al quitar MIEMBRO_REFUGIO desasocia el refugio', async () => {
+  it('al quitar MIEMBRO_REFUGIO desasocia el refugio y lo saca de sus conversaciones', async () => {
+    mockedRepo.cambiarRefugio.mockResolvedValue([7, 8]);
     mockedRepo.buscarUsuario.mockResolvedValue(usuarioFake({ refugioId: 3 }));
     mockedRepo.buscarRolPorNombre.mockResolvedValue({
       id: 2,
@@ -348,7 +348,8 @@ describe('gestionarRoles — adoptante', () => {
     } as never);
 
     expect(mockedRepo.quitarRol).toHaveBeenCalledWith(98, 2);
-    expect(mockedRepo.desasignarRefugio).toHaveBeenCalledWith(5, 2);
+    expect(mockedRepo.cambiarRefugio).toHaveBeenCalledWith(5, null, 2);
+    expect(sacarDeSalas).toHaveBeenCalledWith(5, [7, 8]);
   });
 });
 

@@ -1,6 +1,6 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../shared/prisma';
-import { CORTAR_SESIONES, datosBaja, datosModificacion } from '../../shared/auditoria';
+import { CORTAR_SESIONES, datosAlta, datosBaja, datosModificacion } from '../../shared/auditoria';
 import { estaAbierta } from '../../shared/requestStates';
 import { ROL_DB } from '../../shared/roles';
 
@@ -183,17 +183,81 @@ export async function listarIdsAdmins(): Promise<number[]> {
   return filas.map((f) => f.usuarioId);
 }
 
-export function asignarRefugio(usuarioId: number, refugioId: number, adminId: number) {
-  return prisma.usuario.update({
-    where: { id: usuarioId },
-    data: { refugioId, ...datosModificacion(adminId) },
-  });
-}
+/**
+ * Cambia el refugio de una persona (`null` = ninguno) y, en la misma operación, las
+ * conversaciones que atiende: deja las del refugio anterior y entra a las del nuevo. La
+ * participación en la sala es el permiso para leerla, así que no puede quedar desfasada.
+ *
+ * Devuelve las salas que dejó, para sacar también sus conexiones abiertas.
+ */
+export function cambiarRefugio(
+  usuarioId: number,
+  refugioId: number | null,
+  adminId: number,
+): Promise<number[]> {
+  return prisma.$transaction(async (tx) => {
+    const { refugioId: anterior } = await tx.usuario.findUniqueOrThrow({
+      where: { id: usuarioId },
+      select: { refugioId: true },
+    });
 
-export function desasignarRefugio(usuarioId: number, adminId: number) {
-  return prisma.usuario.update({
-    where: { id: usuarioId },
-    data: { refugioId: null, ...datosModificacion(adminId) },
+    await tx.usuario.update({
+      where: { id: usuarioId },
+      data: { refugioId, ...datosModificacion(adminId) },
+    });
+
+    const dejadas =
+      anterior === null || anterior === refugioId
+        ? []
+        : await tx.usuarioChat.findMany({
+            where: {
+              usuarioId,
+              fechaBaja: null,
+              chat: {
+                refugioId: anterior,
+                // Con alguien de afuera del otro lado, atendía como refugio. Si no lo hay, el de
+                // afuera es él: la conversación es suya, de cuando adoptó ahí, y la conserva.
+                participantes: {
+                  some: {
+                    fechaBaja: null,
+                    usuarioId: { not: usuarioId },
+                    usuario: { OR: [{ refugioId: null }, { refugioId: { not: anterior } }] },
+                  },
+                },
+              },
+            },
+            select: { id: true, chatId: true },
+          });
+
+    await tx.usuarioChat.updateMany({
+      where: { id: { in: dejadas.map((fila) => fila.id) } },
+      data: datosBaja(adminId),
+    });
+
+    if (refugioId !== null) {
+      const faltantes = await tx.chat.findMany({
+        where: {
+          refugioId,
+          fechaBaja: null,
+          participantes: { none: { usuarioId, fechaBaja: null } },
+        },
+        select: { id: true },
+      });
+      // Lo anterior entra como leído: si no, le aparecería todo el historial pendiente y los
+      // mensajes ya leídos por el refugio volverían a figurar sin leer.
+      const ahora = new Date();
+      await tx.usuarioChat.createMany({
+        data: faltantes.map((chat) => ({
+          chatId: chat.id,
+          usuarioId,
+          ultimaLectura: ahora,
+          ultimaEntrega: ahora,
+          ...datosAlta(adminId),
+        })),
+      });
+    }
+
+    return dejadas.map((fila) => fila.chatId);
   });
 }
 

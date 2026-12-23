@@ -139,6 +139,12 @@ export function desconectarUsuario(usuarioId: number): void {
   io?.in(salaUsuario(usuarioId)).disconnectSockets(true);
 }
 
+/** Saca las conexiones abiertas de una persona de conversaciones en las que ya no participa. */
+export function sacarDeSalas(usuarioId: number, chatIds: number[]): void {
+  if (chatIds.length === 0) return;
+  io?.in(salaUsuario(usuarioId)).socketsLeave(chatIds.map(salaChat));
+}
+
 /** Notificación nueva de bandeja, a todos los dispositivos abiertos del destinatario. */
 export function emitirNotificacionNueva(
   usuarioId: number,

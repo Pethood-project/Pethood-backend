@@ -22,7 +22,7 @@ import { firmarToken } from '../../../src/shared/jwt';
 import * as authRepo from '../../../src/modules/auth/auth.repository';
 import * as repo from '../../../src/modules/chats/chats.repository';
 import { iniciarWebsockets } from '../../../src/websockets';
-import { desconectarUsuario } from '../../../src/websockets/emisor';
+import { desconectarUsuario, emitirPresencia, sacarDeSalas } from '../../../src/websockets/emisor';
 import { limpiarPresencia } from '../../../src/websockets/presencia';
 import { sesionEnBase } from '../../helpers/sesion';
 
@@ -231,6 +231,23 @@ describe('chat:unirse', () => {
     await new Promise((resolve) => setTimeout(resolve, 100));
 
     expect(recibido).not.toHaveBeenCalled();
+  });
+
+  it('a quien sacan de la conversación no le llega nada más de esa sala', async () => {
+    vi.mocked(repo.buscarMembresiaActiva).mockResolvedValue({ id: 100 } as never);
+    const exMiembro = cliente({ token: token(USUARIO) });
+    await esperar(exMiembro, 'connect');
+    for (const chatId of [CHAT, CHAT + 1]) await exMiembro.emitWithAck('chat:unirse', { chatId });
+    const salas: number[] = [];
+    exMiembro.on('chat:presencia', (evento: { chatId: number }) => salas.push(evento.chatId));
+
+    sacarDeSalas(USUARIO, [CHAT]);
+    const deLaOtra = esperar(exMiembro, 'chat:presencia');
+    emitirPresencia(CHAT, OTRO, true);
+    emitirPresencia(CHAT + 1, OTRO, true);
+    await deLaOtra;
+
+    expect(salas).toEqual([CHAT + 1]);
   });
 
   it('un chatId no numérico se rechaza sin consultar la base', async () => {
