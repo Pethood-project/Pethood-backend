@@ -1,8 +1,14 @@
 import { Router } from 'express';
 import { autenticar } from '../../middlewares/auth';
 import { comprimirImagen } from '../../middlewares/comprimirImagen';
+import { limitar, porEmail, porIp } from '../../middlewares/limitar';
 import { uploadImagenOpcional } from '../../middlewares/uploadImagen';
 import { validar } from '../../middlewares/validar';
+import {
+  LIMITE_ACCESO_POR_IP,
+  LIMITE_INTENTOS,
+  LIMITE_REGISTRO_POR_IP,
+} from '../../shared/rateLimit';
 import * as authController from './auth.controller';
 import {
   canjeGoogleBodySchema,
@@ -18,8 +24,12 @@ import {
 
 export const authRouter = Router();
 
+// Además de los 5 intentos por cuenta del login: frena a quien prueba muchas cuentas distintas.
+authRouter.use(limitar('acceso', LIMITE_ACCESO_POR_IP, porIp));
+
 authRouter.post(
   '/registro',
+  limitar('registro', LIMITE_REGISTRO_POR_IP, porIp),
   uploadImagenOpcional('imagen'),
   comprimirImagen,
   validar(registroBodySchema),
@@ -41,11 +51,17 @@ authRouter.post(
 authRouter.post(
   '/reenviar-codigo',
   validar(reenviarCodigoBodySchema),
+  limitar('reenviar-codigo', LIMITE_INTENTOS, porEmail),
   authController.reenviarCodigo,
 );
 authRouter.post('/login', validar(loginBodySchema), authController.login);
 authRouter.post('/logout', autenticar, authController.logout);
-authRouter.post('/recuperar', validar(recuperarBodySchema), authController.recuperar);
+authRouter.post(
+  '/recuperar',
+  validar(recuperarBodySchema),
+  limitar('recuperar', LIMITE_INTENTOS, porEmail),
+  authController.recuperar,
+);
 authRouter.post('/resetear', validar(resetearBodySchema), authController.resetear);
 
 authRouter.post('/google', validar(googleIdTokenBodySchema), authController.loginGoogleIdToken);

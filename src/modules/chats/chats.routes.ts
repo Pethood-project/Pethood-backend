@@ -2,8 +2,10 @@ import { Router } from 'express';
 import { requiereAmbito } from '../../middlewares/ambito';
 import { autenticar } from '../../middlewares/auth';
 import { comprimirImagen } from '../../middlewares/comprimirImagen';
+import { limitar, porUsuario } from '../../middlewares/limitar';
 import { uploadAdjuntosChatOpcional, validarTamanioAdjuntos } from '../../middlewares/uploadImagen';
 import { validar } from '../../middlewares/validar';
+import { LIMITE_MENSAJES } from '../../shared/rateLimit';
 import { LIMITES } from '../../shared/validation/limits';
 import * as controller from './chats.controller';
 import { compartirMascotaSchema, enviarMensajeSchema } from './chats.dto';
@@ -27,6 +29,9 @@ chatsRouter.get('/', controller.listar);
 // `/entregados`: el acuse de recibo es del dispositivo, no del perfil que se está mirando.
 const delAmbito = controller.exigirAmbitoDelChat;
 
+// Todo lo que escribe en una sala: mensajes, mascotas y ubicación.
+const limitarMensajes = limitar('chat', LIMITE_MENSAJES, porUsuario);
+
 // HU-5.2: cabecera de la sala (GUI-14). Existe para que abrir el chat desde una notificación
 // o un deep link no dependa de haber pasado por el listado.
 chatsRouter.get('/:chatId', delAmbito, controller.obtenerCabecera);
@@ -44,6 +49,7 @@ chatsRouter.get('/:chatId/mensajes', delAmbito, controller.listarMensajes);
 // lado. Renombrarlo a `adjunto` obligaría a versionar el endpoint por un tema de nombre.
 chatsRouter.post(
   '/:chatId/mensajes',
+  limitarMensajes,
   delAmbito,
   uploadAdjuntosChatOpcional('foto', LIMITES.mensaje.fotos.maximo),
   // Antes de comprimir: después, el peso que se mide ya no es el que subió el usuario.
@@ -67,6 +73,7 @@ chatsRouter.delete('/:chatId/mensajes/:mensajeId', delAmbito, controller.elimina
 chatsRouter.get('/:chatId/mascotas-compartibles', delAmbito, controller.listarMascotasCompartibles);
 chatsRouter.post(
   '/:chatId/mascotas',
+  limitarMensajes,
   delAmbito,
   validar(compartirMascotaSchema),
   controller.compartirMascota,
@@ -79,6 +86,7 @@ chatsRouter.get(
 );
 chatsRouter.post(
   '/:chatId/ubicacion-refugio',
+  limitarMensajes,
   delAmbito,
   requiereAmbito('REFUGIO'),
   controller.enviarUbicacionRefugio,

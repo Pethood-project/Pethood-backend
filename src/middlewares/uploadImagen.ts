@@ -1,6 +1,7 @@
 import multer from 'multer';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { AppError } from './errorHandler';
+import { conTopeDeSubidas } from './limitar';
 import { LIMITES } from '../shared/validation/limits';
 
 // Formatos y tamaño máximo según la tabla de validez de campos de REQUISITOS.md /
@@ -82,7 +83,7 @@ function manejarError(
   textos: TextosUpload = TEXTOS_IMAGEN,
   tamanioMaximo: number = TAMANO_MAXIMO_BYTES,
 ): RequestHandler {
-  return (req: Request, res: Response, next: NextFunction) => {
+  return conTopeDeSubidas((req: Request, res: Response, next: NextFunction) => {
     middleware(req, res, (err: unknown) => {
       if (!err) {
         next();
@@ -114,7 +115,7 @@ function manejarError(
 
       next(err);
     });
-  };
+  });
 }
 
 /**

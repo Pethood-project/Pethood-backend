@@ -225,7 +225,10 @@ describe('auth.service', () => {
       const { codigo } = await reenviarCodigo({ email: 'ana@mail.com' });
 
       await expect(
-        confirmarEmail({ email: 'ana@mail.com', codigo: codigo === '111111' ? '222222' : '111111' }),
+        confirmarEmail({
+          email: 'ana@mail.com',
+          codigo: codigo === '111111' ? '222222' : '111111',
+        }),
       ).rejects.toMatchObject({ codigo: 'CODIGO_INVALIDO', httpStatus: 400 });
       expect(mockedRepo.confirmarEmail).not.toHaveBeenCalled();
     });
@@ -269,7 +272,7 @@ describe('auth.service', () => {
       await expect(login({ email: 'ana@mail.com', password: 'otra' })).rejects.toMatchObject({
         codigo: 'CREDENCIALES_INVALIDAS',
       });
-      limpiarIntentos('ana@mail.com');
+      await limpiarIntentos('ana@mail.com');
     });
 
     it.each([
@@ -759,9 +762,9 @@ describe('registrarRefugio', () => {
     calleAltura: 'San Martin 1234',
   };
 
-  beforeEach(() => {
+  beforeEach(async () => {
     vi.clearAllMocks();
-    limpiarIntentos('registro-refugio:1.2.3.4');
+    await limpiarIntentos('registro-refugio:1.2.3.4');
     vi.mocked(r2.r2Habilitado).mockReturnValue(false);
     mockedRepo.buscarEstadoPorNombre.mockResolvedValue({ id: 2 } as never);
     mockedRepo.buscarEstadoRefugioPorNombre.mockResolvedValue({ id: 7 } as never);

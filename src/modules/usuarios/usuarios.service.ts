@@ -164,17 +164,17 @@ export async function subirDocumentos(usuarioId: number, archivos: ArchivosDocum
     throw new AppError('VALIDACION', 'Subí la foto del DNI y/o la selfie.', 400);
   }
 
-  // Tope de subidas por usuario (5 cada 15 min, el mismo contador en memoria que el login):
+  // Tope de subidas por usuario (5 cada 15 min, el mismo contador que el login):
   // cada request son hasta 2 x 5 MB y los reemplazos dejan archivos huérfanos (deuda #41).
   const claveLimite = `documentos:${usuarioId}`;
-  if (estaBloqueado(claveLimite)) {
+  if (await estaBloqueado(claveLimite)) {
     throw new AppError(
       'DEMASIADOS_INTENTOS',
       'Subiste documentación muchas veces seguidas. Probá de nuevo en unos minutos.',
       429,
     );
   }
-  registrarFallo(claveLimite);
+  await registrarFallo(claveLimite);
 
   const actual = await repo.buscarPerfil(usuarioId);
   if (!actual) throw new AppError('NO_AUTENTICADO', 'No encontramos tu sesión.', 401);
@@ -314,14 +314,14 @@ export async function solicitarCambioEmail(
 ): Promise<{ mensaje: string; codigo?: string }> {
   // Cuenta todos los pedidos: frena probar contraseñas y mandar mails a correos ajenos.
   const claveLimite = `cambio-email:${usuarioId}`;
-  if (estaBloqueado(claveLimite)) {
+  if (await estaBloqueado(claveLimite)) {
     throw new AppError(
       'DEMASIADOS_INTENTOS',
       'Demasiados intentos. Esperá unos minutos e intentalo de nuevo.',
       429,
     );
   }
-  registrarFallo(claveLimite);
+  await registrarFallo(claveLimite);
 
   const usuario = await repo.buscarPerfil(usuarioId);
   if (!usuario) throw new AppError('NO_AUTENTICADO', 'No encontramos tu sesión.', 401);
@@ -373,7 +373,7 @@ export async function confirmarCambioEmail(
 
   const actualizado = await repo.cambiarEmail(usuarioId, body.emailNuevo);
   desconectarUsuario(usuarioId);
-  limpiarIntentos(`cambio-email:${usuarioId}`);
+  await limpiarIntentos(`cambio-email:${usuarioId}`);
 
   await registrarAuditoria({
     usuarioId,

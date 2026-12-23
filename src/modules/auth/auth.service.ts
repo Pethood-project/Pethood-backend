@@ -207,14 +207,14 @@ export async function registrarRefugio(
 ): Promise<RespuestaRegistroRefugio> {
   // Endpoint público que crea cuentas: se cuenta cada intento por IP, no solo los fallidos.
   const clave = `registro-refugio:${ip}`;
-  if (estaBloqueado(clave)) {
+  if (await estaBloqueado(clave)) {
     throw new AppError(
       'DEMASIADOS_INTENTOS',
       'Demasiados intentos de registro. Esperá unos minutos e intentalo de nuevo.',
       429,
     );
   }
-  registrarFallo(clave);
+  await registrarFallo(clave);
 
   if (await authRepo.buscarPorEmail(body.email)) {
     throw new AppError('EMAIL_DUPLICADO', 'Ya existe una cuenta con ese correo.', 409);
@@ -356,7 +356,7 @@ export async function registrar(
 }
 
 export async function login(body: LoginBody): Promise<RespuestaAuth> {
-  if (estaBloqueado(body.email)) {
+  if (await estaBloqueado(body.email)) {
     throw new AppError(
       'DEMASIADOS_INTENTOS',
       'Demasiados intentos fallidos. Esperá unos minutos e intentalo de nuevo.',
@@ -366,7 +366,7 @@ export async function login(body: LoginBody): Promise<RespuestaAuth> {
 
   const usuario = await authRepo.buscarPorEmail(body.email);
   if (!usuario || !usuario.contrasena) {
-    registrarFallo(body.email);
+    await registrarFallo(body.email);
     throw new AppError(
       'CREDENCIALES_INVALIDAS',
       'El correo o contraseña ingresados son incorrectos.',
@@ -376,7 +376,7 @@ export async function login(body: LoginBody): Promise<RespuestaAuth> {
 
   const ok = await bcrypt.compare(body.password, usuario.contrasena);
   if (!ok) {
-    registrarFallo(body.email);
+    await registrarFallo(body.email);
     throw new AppError(
       'CREDENCIALES_INVALIDAS',
       'El correo o contraseña ingresados son incorrectos.',
@@ -385,7 +385,7 @@ export async function login(body: LoginBody): Promise<RespuestaAuth> {
   }
 
   const vigente = await asegurarUsuarioActivo(usuario);
-  limpiarIntentos(body.email);
+  await limpiarIntentos(body.email);
 
   if (!vigente.emailConfirmado) {
     throw new AppError(

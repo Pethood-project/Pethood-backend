@@ -1,6 +1,7 @@
 import multer from 'multer';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import { AppError } from './errorHandler';
+import { conTopeDeSubidas } from './limitar';
 import { LIMITES } from '../shared/validation/limits';
 
 const MIME_PERMITIDOS = new Set(LIMITES.documento.formatos as readonly string[]);
@@ -29,7 +30,7 @@ const upload = multer({
  * tal cual si es pdf.
  */
 export function uploadDocumento(campo: string): RequestHandler {
-  return (req: Request, res: Response, next: NextFunction) => {
+  return conTopeDeSubidas((req: Request, res: Response, next: NextFunction) => {
     upload.single(campo)(req, res, (err: unknown) => {
       if (!err) {
         next();
@@ -49,5 +50,5 @@ export function uploadDocumento(campo: string): RequestHandler {
 
       next(err);
     });
-  };
+  });
 }

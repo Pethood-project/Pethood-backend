@@ -231,7 +231,7 @@ describe('usuarios.service', () => {
 
     beforeEach(async () => {
       limpiarCodigos();
-      limpiarIntentos('cambio-email:10');
+      await limpiarIntentos('cambio-email:10');
       env.DEVOLVER_CODIGO_RECUPERACION = true;
       mockedRepo.buscarPerfil.mockResolvedValue(
         perfilFake({ contrasena: await bcrypt.hash('secreto123', 4) }),
@@ -254,12 +254,15 @@ describe('usuarios.service', () => {
       expect(mockedRepo.cambiarEmail).not.toHaveBeenCalled();
     });
 
-    it.each([undefined, 'equivocada'])('exige la contraseña actual (%s)', async (passwordActual) => {
-      await expect(solicitarCambioEmail(10, { ...PEDIDO, passwordActual })).rejects.toBeInstanceOf(
-        AppError,
-      );
-      expect(notificaciones.enviarMailDirecto).not.toHaveBeenCalled();
-    });
+    it.each([undefined, 'equivocada'])(
+      'exige la contraseña actual (%s)',
+      async (passwordActual) => {
+        await expect(
+          solicitarCambioEmail(10, { ...PEDIDO, passwordActual }),
+        ).rejects.toBeInstanceOf(AppError);
+        expect(notificaciones.enviarMailDirecto).not.toHaveBeenCalled();
+      },
+    );
 
     it('una cuenta de Google sin contraseña lo cambia solo con el código', async () => {
       mockedRepo.buscarPerfil.mockResolvedValue(perfilFake({ contrasena: null }));
