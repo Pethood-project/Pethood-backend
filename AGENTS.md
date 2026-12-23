@@ -116,6 +116,7 @@ prisma/schema.prisma     # fuente de verdad física del modelo
 - `service.ts` nunca importa Prisma directamente — todo acceso a datos pasa por `repository.ts` del mismo módulo, para poder testear el service mockeando el repository.
 - Reglas de negocio (quotas, transiciones de estado, chat tras interacción) viven en servicios, nunca en el controller ni solo en el frontend.
 - Cron jobs en `jobs/`, testeables sin levantar el servidor HTTP.
+- **Tests:** ninguno usa servicios reales (base, Redis, mail, internet) ni el `.env` local. `vitest.config.mts` los corre con `.env.example`, en UTC y sin base ni Redis, igual que el CI, y `tests/setup.ts` simula la cola de push y mail. Un test que corta a los 5 segundos casi siempre está esperando un servicio sin simular: se simula, no se sube el tiempo límite. Antes de subir, correr lo mismo que el CI: `format:check`, `lint`, `tsc --noEmit`, `build` y `test`.
 - Operaciones críticas escriben en `LogAuditoria`.
 - Prisma: modificar `schema.prisma` → `npx prisma migrate dev --name descripcion` → actualizar `docs/MODELO_DATOS.md` si cambia el modelo conceptual.
 - Nunca commitear `.env`; mantener `.env.example` al día.
