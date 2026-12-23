@@ -161,7 +161,9 @@ describe('handshake', () => {
   });
 
   it('un token que vence con el socket abierto lo desconecta avisando', async () => {
-    const socket = cliente({ token: tokenQueVenceEn(USUARIO, 1) });
+    // 2 y no 1: el `exp` de un JWT va en segundos enteros, así que uno de 1 segundo vive entre 0
+    // y 1, y a veces vencía antes de conectar.
+    const socket = cliente({ token: tokenQueVenceEn(USUARIO, 2) });
     await esperar(socket, 'connect');
 
     // Los dos listeners se registran ANTES de esperar: el server emite y corta seguido, así
