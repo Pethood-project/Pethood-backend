@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../../shared/prisma';
 import { datosAlta, datosBaja, datosModificacion } from '../../shared/auditoria';
 import { finDelDia, inicioDelDia } from '../../shared/validation/dates';
+import { REFUGIO_VISIBLE } from '../../shared/visibilidad';
 import {
   ESTADO_CAMPANIA,
   ESTADO_DONACION,
@@ -28,6 +29,8 @@ const SELECCION_CAMPANIA = {
       id: true,
       nombre: true,
       imagenUrl: true,
+      fechaBaja: true,
+      estado: { select: { nombre: true } },
       // Si el refugio confirma solo con Mercado Pago (spec 027).
       conexionMercadoPago: { select: { estado: true, fechaBaja: true } },
     },
@@ -222,10 +225,14 @@ export function listarDelRefugio(
   });
 }
 
-/** Portal del adoptante (HU-12.2): sólo las Activa, de todos los refugios. */
+/** Portal del adoptante (HU-12.2): sólo las Activa, de todos los refugios activos. */
 export function listarActivas(limite: number, cursor?: number) {
   return prisma.campania.findMany({
-    where: { fechaBaja: null, estadoCampania: { nombre: ESTADO_CAMPANIA.ACTIVA } },
+    where: {
+      fechaBaja: null,
+      estadoCampania: { nombre: ESTADO_CAMPANIA.ACTIVA },
+      refugio: REFUGIO_VISIBLE,
+    },
     orderBy: [{ fechaAlta: 'desc' }, { id: 'desc' }],
     take: limite + 1,
     ...(cursor === undefined ? {} : { cursor: { id: cursor }, skip: 1 }),

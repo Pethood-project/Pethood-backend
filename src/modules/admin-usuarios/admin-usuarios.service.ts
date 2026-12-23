@@ -636,5 +636,12 @@ export async function bajaRefugio(adminId: number, refugioId: number, motivo: st
     detalle: motivo,
   });
 
+  await avisarMiembrosRefugio(refugioId, {
+    tipo: 'REFUGIO_DADO_DE_BAJA',
+    mensaje: `${actualizado.nombre} fue dado de baja: ${motivo}`,
+    asuntoMail: `${actualizado.nombre} fue dado de baja en PetHood`,
+    adminId,
+  });
+
   return aRefugioDto(actualizado);
 }

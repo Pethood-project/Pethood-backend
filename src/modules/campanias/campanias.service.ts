@@ -18,6 +18,7 @@ import { registrarAuditoria } from '../../shared/logAuditoria';
 import { borrarImagen, guardarImagen } from '../../shared/storage';
 import { aFechaISO, inicioDelDia } from '../../shared/validation/dates';
 import { LIMITES } from '../../shared/validation/limits';
+import { esRefugioVisible } from '../../shared/visibilidad';
 import type {
   CampaniaDto,
   CampaniaRefugioDto,
@@ -682,15 +683,20 @@ export async function listarPortal(
   };
 }
 
-/** HU-12.2: detalle con alias y CBU para transferir. */
-export async function obtenerCampania(id: number): Promise<CampaniaDto> {
+/** La campaña como la ve quien dona: con el refugio suspendido o dado de baja, no existe. */
+async function campaniaVisible(id: number): Promise<repo.CampaniaConRelaciones> {
   const campania = await repo.buscarPorId(id);
 
-  if (!campania) {
+  if (!campania || !esRefugioVisible(campania.refugio)) {
     throw new AppError('CAMPANIA_NO_ENCONTRADA', 'No encontramos esa campaña', 404);
   }
 
-  return aDto(campania, await resumenDe(id));
+  return campania;
+}
+
+/** HU-12.2: detalle con alias y CBU para transferir. */
+export async function obtenerCampania(id: number): Promise<CampaniaDto> {
+  return aDto(await campaniaVisible(id), await resumenDe(id));
 }
 
 /** Al refugio: hay una transferencia que tiene que revisar y confirmar a mano. Best-effort. */
@@ -732,10 +738,7 @@ export async function donar(
   // esto cubre a una app vieja.
   if (!usuario.dni) throw new AppError('DNI_REQUERIDO', 'Cargá tu DNI para donar.', 409);
 
-  const campania = await repo.buscarPorId(campaniaId);
-  if (!campania) {
-    throw new AppError('CAMPANIA_NO_ENCONTRADA', 'No encontramos esa campaña', 404);
-  }
+  const campania = await campaniaVisible(campaniaId);
 
   // Igual que no se adopta una mascota propia (spec 026 §6.6).
   if (usuario.refugioId !== null && usuario.refugioId === campania.refugioId) {

@@ -1,5 +1,6 @@
 import { Prisma, type Hogar, type Mascota, type MotivoSolicitud } from '@prisma/client';
 import { prisma } from '../../shared/prisma';
+import { MASCOTA_OFRECIDA } from '../../shared/visibilidad';
 import type { Ambito } from '../../shared/ambito';
 import { datosAlta, datosBaja, datosModificacion } from '../../shared/auditoria';
 import { estaAbierta, type NombreEstadoSolicitud } from '../../shared/requestStates';
@@ -102,7 +103,11 @@ export function buscarTipoSolicitudPorNombre(nombre: string) {
  */
 export function buscarPublicacionParaSolicitar(publicacionId: number) {
   return prisma.publicacion.findFirst({
-    where: { id: publicacionId, fechaBaja: null, mascota: { fechaBaja: null } },
+    where: {
+      id: publicacionId,
+      fechaBaja: null,
+      mascota: { fechaBaja: null, ...MASCOTA_OFRECIDA },
+    },
     include: {
       historicoEstados: {
         where: { fechaBaja: null },

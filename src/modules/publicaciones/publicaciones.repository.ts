@@ -4,6 +4,7 @@ import { datosAlta, datosBaja, datosModificacion } from '../../shared/auditoria'
 import { distanciaKm, resolverCoordenadasDeMapsUrl } from '../../shared/geo';
 import { SELECT_VACUNA } from '../../shared/vacunas';
 import { ESTADO_SOLICITUD, ESTADOS_SOLICITUD_ABIERTA } from '../../shared/requestStates';
+import { MASCOTA_OFRECIDA } from '../../shared/visibilidad';
 import { restarAnios, finDelDia } from '../../shared/validation/dates';
 import {
   ESTADO_PUBLICACION,
@@ -375,7 +376,9 @@ function condicionesFeed(
   filtros: FiltrosFeedDto,
   actorRefugioId: number | null,
 ): Prisma.PublicacionWhereInput {
+  const condicionesMascota: Prisma.MascotaWhereInput[] = [MASCOTA_OFRECIDA];
   const mascota: Prisma.MascotaWhereInput = {
+    AND: condicionesMascota,
     fechaBaja: null,
     usuarioId: { not: usuarioId },
     favoritos: { none: { usuarioId, fechaBaja: null } },
@@ -387,7 +390,9 @@ function condicionesFeed(
   // Con OR explícito y no `{ not: ... }` a secas: en SQL `refugio_id <> X` es NULL para las
   // mascotas sin refugio, y las dejaría afuera a todas.
   if (actorRefugioId !== null) {
-    mascota.OR = [{ refugioId: null }, { refugioId: { not: actorRefugioId } }];
+    condicionesMascota.push({
+      OR: [{ refugioId: null }, { refugioId: { not: actorRefugioId } }],
+    });
   }
 
   if (filtros.especieId !== undefined) {
@@ -526,11 +531,16 @@ export async function contarFeed(
 
 /**
  * Detalle por id. No aplica los filtros del feed ni excluye favoritos ni mascotas propias:
- * si el usuario llegó al id, puede ver la ficha. Sí exige que la publicación siga activa.
+ * si el usuario llegó al id, puede ver la ficha. Sí exige que la publicación siga activa y que
+ * quien la ofrece no esté suspendido.
  */
 export function buscarActivaPorId(publicacionId: number) {
   return prisma.publicacion.findFirst({
-    where: { id: publicacionId, fechaBaja: null, mascota: { fechaBaja: null } },
+    where: {
+      id: publicacionId,
+      fechaBaja: null,
+      mascota: { fechaBaja: null, ...MASCOTA_OFRECIDA },
+    },
     include: RELACIONES_FEED,
   });
 }

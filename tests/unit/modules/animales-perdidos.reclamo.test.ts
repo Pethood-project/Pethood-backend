@@ -41,7 +41,7 @@ function avisoAbierto(extra: Record<string, unknown> = {}) {
     fechaBaja: null,
     usuarioReportanteId: 3,
     estadoAnimalPerdido: { id: 1, nombre: 'Perdido' },
-    usuarioReportante: { id: 3, fechaBaja: null },
+    usuarioReportante: { id: 3, fechaBaja: null, estado: { nombre: 'Activo' } },
     ...extra,
   } as never;
 }
@@ -79,9 +79,12 @@ describe('reclamarAviso', () => {
     expect(mockedChats.asegurarChatDeReclamo).not.toHaveBeenCalled();
   });
 
-  it('no abre una sala contra una cuenta dada de baja', async () => {
+  it.each([
+    ['dada de baja', { fechaBaja: new Date(), estado: { nombre: 'Inactivo' } }],
+    ['suspendida', { fechaBaja: null, estado: { nombre: 'Suspendido' } }],
+  ])('no abre una sala contra una cuenta %s', async (_caso, cuenta) => {
     mockedRepo.buscarParaReclamo.mockResolvedValue(
-      avisoAbierto({ usuarioReportante: { id: 3, fechaBaja: new Date() } }),
+      avisoAbierto({ usuarioReportante: { id: 3, ...cuenta } }),
     );
 
     expect(await codigo(reclamarAviso(7, 9))).toBe('REPORTANTE_INACTIVO');

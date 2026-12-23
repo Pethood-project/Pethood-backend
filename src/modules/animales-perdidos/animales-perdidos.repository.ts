@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { prisma } from '../../shared/prisma';
 import { datosAlta, datosBaja, datosModificacion } from '../../shared/auditoria';
 import { finDelDia, inicioDelDia } from '../../shared/validation/dates';
+import { USUARIO_VISIBLE } from '../../shared/visibilidad';
 
 /**
  * Lo que pinta una tarjeta del portal, en una sola query y sin N+1. Las coordenadas del
@@ -48,7 +49,7 @@ export interface FiltrosListado {
  * con AND entre sí (dentro de cada uno, las opciones elegidas van con OR).
  *
  * Incluye avisos en CUALQUIER estado, "Resuelto" también: la HU los quiere en el portal.
- * Sólo se excluyen los dados de baja.
+ * Sólo se excluyen los dados de baja y los de cuentas suspendidas o dadas de baja.
  *
  * Provincia y localidad se comparan exactas: salen del catálogo de georef del cliente, no se
  * escriben a mano. Como el resto, van con AND: con provincias y localidades elegidas, sólo
@@ -60,6 +61,7 @@ function whereDelListado(filtros: FiltrosListado): Prisma.AnimalPerdidoWhereInpu
 
   return {
     fechaBaja: null,
+    usuarioReportante: USUARIO_VISIBLE,
     ...(fechaDesde
       ? {
           fechaAlta: {
@@ -154,7 +156,12 @@ export function existeAviso(id: number) {
  */
 export function listarUbicaciones() {
   return prisma.animalPerdido.findMany({
-    where: { fechaBaja: null, provincia: { not: null }, localidad: { not: null } },
+    where: {
+      fechaBaja: null,
+      usuarioReportante: USUARIO_VISIBLE,
+      provincia: { not: null },
+      localidad: { not: null },
+    },
     distinct: ['provincia', 'localidad'],
     select: { provincia: true, localidad: true },
   });
@@ -252,8 +259,8 @@ export function darDeBajaPorModeracion(datos: {
  * El aviso con lo que necesitan el reclamo y el paso a Resuelto: de quién es, en qué estado
  * está y si sigue vivo.
  *
- * Trae también la fecha de baja de la cuenta del reportante: no se le puede abrir una sala a
- * alguien que ya no está, igual que el chat no deja escribirle a un contacto inactivo.
+ * Trae también el estado de la cuenta del reportante: no se le puede abrir una sala a alguien
+ * que ya no está o fue suspendido, igual que el chat no deja escribirle a un contacto inactivo.
  */
 export function buscarParaReclamo(id: number) {
   return prisma.animalPerdido.findUnique({
@@ -264,7 +271,9 @@ export function buscarParaReclamo(id: number) {
       fechaBaja: true,
       usuarioReportanteId: true,
       estadoAnimalPerdido: { select: { id: true, nombre: true } },
-      usuarioReportante: { select: { id: true, fechaBaja: true } },
+      usuarioReportante: {
+        select: { id: true, fechaBaja: true, estado: { select: { nombre: true } } },
+      },
     },
   });
 }
@@ -305,7 +314,17 @@ export function marcarResuelto(datos: { id: number; estadoId: number; usuarioId:
 export function buscarPorId(id: number) {
   return prisma.animalPerdido.findUnique({
     where: { id },
-    select: { ...SELECCION_TARJETA, fechaBaja: true },
+    select: {
+      ...SELECCION_TARJETA,
+      fechaBaja: true,
+      usuarioReportante: {
+        select: {
+          ...SELECCION_TARJETA.usuarioReportante.select,
+          fechaBaja: true,
+          estado: { select: { nombre: true } },
+        },
+      },
+    },
   });
 }
 

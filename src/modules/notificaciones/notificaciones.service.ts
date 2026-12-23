@@ -47,6 +47,7 @@ const TITULOS_PUSH: Record<string, string> = {
   CUENTA_SUSPENDIDA: 'Cuenta suspendida',
   REFUGIO_APROBADO: 'Refugio validado',
   REFUGIO_SUSPENDIDO: 'Refugio suspendido',
+  REFUGIO_DADO_DE_BAJA: 'Refugio dado de baja',
   TRANSITO_POR_COMENZAR: 'Tránsito por comenzar',
   TRANSITO_POR_VENCER: 'Tránsito por terminar',
   SEGUIMIENTO_NUEVO: 'Seguimiento nuevo',

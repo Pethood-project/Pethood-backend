@@ -72,7 +72,14 @@ function aviso(extra: Record<string, unknown> = {}) {
     usuarioReportanteId: DUENO,
     estadoAnimalPerdido: ESTADOS.Perdido,
     especie: { id: 2, nombre: 'Gato' },
-    usuarioReportante: { id: DUENO, nombre: 'Ana', apellido: 'Paz', imagenUrl: null },
+    usuarioReportante: {
+      id: DUENO,
+      nombre: 'Ana',
+      apellido: 'Paz',
+      imagenUrl: null,
+      fechaBaja: null,
+      estado: { nombre: 'Activo' },
+    },
     ...extra,
   } as never;
 }
@@ -120,6 +127,16 @@ describe('obtenerAviso', () => {
     mockedRepo.buscarPorId.mockResolvedValue(aviso({ fechaBaja: new Date() }));
 
     expect(await codigo(obtenerAviso(7, OTRO, null))).toBe('AVISO_ELIMINADO');
+  });
+
+  it('el aviso de una cuenta suspendida no se muestra', async () => {
+    mockedRepo.buscarPorId.mockResolvedValue(
+      aviso({
+        usuarioReportante: { id: DUENO, fechaBaja: null, estado: { nombre: 'Suspendido' } },
+      }),
+    );
+
+    expect(await codigo(obtenerAviso(7, OTRO, null))).toBe('NO_ENCONTRADO');
   });
 
   it('un id que no existe es NO_ENCONTRADO', async () => {

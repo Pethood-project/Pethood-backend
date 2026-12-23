@@ -20,6 +20,9 @@ vi.mock('../../../../src/modules/admin-usuarios/admin-usuarios.repository', () =
   desasignarRefugio: vi.fn(),
   resumenUsuario: vi.fn(),
   buscarRefugio: vi.fn(),
+  buscarEstadoRefugioPorNombre: vi.fn(),
+  darDeBajaRefugio: vi.fn(),
+  listarIdsMiembrosDeRefugio: vi.fn(),
 }));
 
 vi.mock('../../../../src/modules/resenas/resenas.service', () => ({
@@ -30,6 +33,7 @@ vi.mock('../../../../src/modules/resenas/resenas.service', () => ({
 }));
 
 vi.mock('../../../../src/websockets/emisor');
+vi.mock('../../../../src/modules/notificaciones/notificaciones.service');
 
 vi.mock('../../../../src/shared/logAuditoria', () => ({
   registrarAuditoria: vi.fn().mockResolvedValue(undefined),
@@ -40,6 +44,7 @@ import { registrarAuditoria } from '../../../../src/shared/logAuditoria';
 import * as service from '../../../../src/modules/admin-usuarios/admin-usuarios.service';
 
 import { desconectarUsuario } from '../../../../src/websockets/emisor';
+import { notificar } from '../../../../src/modules/notificaciones/notificaciones.service';
 
 const mockedRepo = vi.mocked(repo);
 
@@ -392,5 +397,31 @@ describe('obtenerDetalleUsuario', () => {
     await expect(service.obtenerDetalleUsuario(1, 9)).rejects.toMatchObject({
       codigo: 'USUARIO_NO_ENCONTRADO',
     });
+  });
+});
+
+describe('bajaRefugio', () => {
+  it('avisa a los miembros con el motivo', async () => {
+    const refugio = {
+      id: 4,
+      nombre: 'Patitas',
+      estado: { nombre: 'Activo' },
+      fechaAlta: new Date(),
+    };
+    mockedRepo.buscarRefugio.mockResolvedValue(refugio as never);
+    mockedRepo.buscarEstadoRefugioPorNombre.mockResolvedValue({ id: 9 } as never);
+    mockedRepo.darDeBajaRefugio.mockResolvedValue(refugio as never);
+    mockedRepo.listarIdsMiembrosDeRefugio.mockResolvedValue([20, 21]);
+
+    await service.bajaRefugio(1, 4, 'cerró');
+
+    expect(notificar).toHaveBeenCalledTimes(2);
+    expect(notificar).toHaveBeenCalledWith(
+      expect.objectContaining({
+        usuarioId: 20,
+        tipo: 'REFUGIO_DADO_DE_BAJA',
+        mensaje: 'Patitas fue dado de baja: cerró',
+      }),
+    );
   });
 });

@@ -23,6 +23,7 @@ import { registrarAuditoria } from '../../shared/logAuditoria';
 import { borrarImagenes, guardarImagenes } from '../../shared/storage';
 import { etiquetaUbicacion } from '../../shared/ubicacion';
 import { aFechaISO } from '../../shared/validation/dates';
+import { esUsuarioVisible } from '../../shared/visibilidad';
 import {
   ESTADO_ANIMAL_PERDIDO_RESUELTO,
   ESTADOS_ANIMAL_PERDIDO_EN_ALTA,
@@ -381,13 +382,13 @@ export async function reclamarAviso(id: number, reclamanteId: number): Promise<R
     throw new AppError('RECLAMO_PROPIO', 'Este aviso es tuyo: no podés reclamarlo', 400);
   }
 
-  // Una cuenta dada de baja no puede recibir mensajes. El chat ya rechaza escribirle a un
+  // Una cuenta dada de baja o suspendida no puede recibir mensajes. El chat ya rechaza escribirle a un
   // contacto inactivo, pero abrir una sala muerta y mandar al usuario ahí es peor que
   // decírselo acá.
-  if (aviso.usuarioReportante.fechaBaja) {
+  if (!esUsuarioVisible(aviso.usuarioReportante)) {
     throw new AppError(
       'REPORTANTE_INACTIVO',
-      'No podemos abrir la conversación: la cuenta de quien publicó el aviso fue dada de baja',
+      'No podemos abrir la conversación: la cuenta de quien publicó el aviso no está disponible',
       409,
     );
   }
@@ -482,6 +483,9 @@ export async function obtenerAviso(
   }
   if (aviso.fechaBaja) {
     throw new AppError('AVISO_ELIMINADO', 'Se eliminó esta publicación', 404);
+  }
+  if (!esUsuarioVisible(aviso.usuarioReportante)) {
+    throw new AppError('NO_ENCONTRADO', NO_ENCONTRADO, 404);
   }
 
   return aDto(aviso, usuarioId, usuario);

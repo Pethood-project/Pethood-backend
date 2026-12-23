@@ -3,12 +3,10 @@
  * email) no se exponen: el contacto es por chat.
  */
 import { AppError } from '../../middlewares/errorHandler';
+import { ESTADO_REFUGIO_ACTIVO } from '../../shared/visibilidad';
 import { listarDeRefugio } from '../resenas/resenas.service';
 import type { PerfilPublicoRefugioDto } from './refugios.dto';
 import * as repo from './refugios.repository';
-
-/** Nombre del estado del catálogo EstadoRefugio (prisma/seed/catalogos.ts). */
-const ESTADO_REFUGIO_ACTIVO = 'Activo';
 
 export async function obtenerPerfilPublico(
   refugioId: number,

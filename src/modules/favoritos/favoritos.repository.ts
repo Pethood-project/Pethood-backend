@@ -1,5 +1,6 @@
 import { prisma } from '../../shared/prisma';
 import { datosAlta, datosBaja } from '../../shared/auditoria';
+import { MASCOTA_OFRECIDA } from '../../shared/visibilidad';
 
 /**
  * Favoritos que el usuario realmente ve: activos y de mascotas que no fueron eliminadas.
@@ -47,7 +48,8 @@ export function listarVisiblesDeUsuario(usuarioId: number) {
         include: {
           ...RELACIONES_TARJETA,
           publicaciones: {
-            where: { fechaBaja: null },
+            // Suspendido quien la ofrece, el favorito queda pero sin nada que solicitar.
+            where: { fechaBaja: null, mascota: MASCOTA_OFRECIDA },
             select: {
               id: true,
               // Todas las solicitudes del usuario sobre la publicación (no solo la abierta):
@@ -139,7 +141,7 @@ export function buscarUsuario(usuarioId: number) {
  */
 export function buscarPublicacionActiva(mascotaId: number) {
   return prisma.publicacion.findFirst({
-    where: { mascotaId, fechaBaja: null },
+    where: { mascotaId, fechaBaja: null, mascota: MASCOTA_OFRECIDA },
     select: { id: true },
   });
 }

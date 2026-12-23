@@ -55,6 +55,7 @@ function campania(
     fechaInicio?: Date;
     fechaFin?: Date;
     vinculado?: boolean;
+    estadoRefugio?: string;
   } = {},
 ): repo.CampaniaConRelaciones {
   const refugioId = opciones.refugioId ?? REFUGIO;
@@ -75,6 +76,8 @@ function campania(
       id: refugioId,
       nombre: 'Patitas',
       imagenUrl: null,
+      fechaBaja: null,
+      estado: { nombre: opciones.estadoRefugio ?? 'Activo' },
       conexionMercadoPago: opciones.vinculado ? { estado: 'VINCULADA', fechaBaja: null } : null,
     },
   };
@@ -582,6 +585,19 @@ describe('donar', () => {
       await codigoDeError(service.donar(8, { monto: 5000, origen: 'MERCADO_PAGO' }, USUARIO)),
     ).toBe('DONACION_PROPIA');
   });
+
+  it.each(['Suspendido', 'Inactivo', 'Pendiente_Verificacion'])(
+    'con el refugio %s la campaña no se ve ni recibe donaciones',
+    async (estadoRefugio) => {
+      vi.mocked(repo.buscarPorId).mockResolvedValue(campania(8, { estadoRefugio }));
+
+      expect(await codigoDeError(service.obtenerCampania(8))).toBe('CAMPANIA_NO_ENCONTRADA');
+      expect(
+        await codigoDeError(service.donar(8, { monto: 5000, origen: 'MERCADO_PAGO' }, USUARIO)),
+      ).toBe('CAMPANIA_NO_ENCONTRADA');
+      expect(repo.crearDonacion).not.toHaveBeenCalled();
+    },
+  );
 
   it('una campaña inexistente es 404', async () => {
     vi.mocked(repo.buscarPorId).mockResolvedValue(null);
