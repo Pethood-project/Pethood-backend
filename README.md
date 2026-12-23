@@ -60,6 +60,8 @@ npm run dev
 
 ## Variables de entorno
 
+> Antes de pasar a producción, o si actualizaste y algo dejó de andar: [docs/DESPLIEGUE.md](docs/DESPLIEGUE.md).
+
 | Variable | Requerida | Descripción |
 | --- | --- | --- |
 | `DATABASE_URL` | Sí | URL de conexión a PostgreSQL |
