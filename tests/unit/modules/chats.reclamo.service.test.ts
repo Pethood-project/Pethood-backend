@@ -88,6 +88,7 @@ function sala() {
       solicitudId: null,
       animalPerdidoId: AVISO,
       refugio: null,
+      bloqueos: [],
       participantes: [
         {
           usuarioId: REPORTANTE,
@@ -395,5 +396,18 @@ describe('el historial de una sala con varias tarjetas', () => {
     await service.listarHistorial(RECLAMANTE, CHAT, { limite: 30 });
 
     expect(repo.buscarAvisoParaChat).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('asegurarChatDeReclamo — con un bloqueo de por medio', () => {
+  it('no deja mandar la tarjeta de otro aviso ni avisa', async () => {
+    vi.mocked(repo.buscarChatEntre).mockResolvedValue({ id: CHAT } as never);
+    vi.mocked(repo.buscarMensajeDeReclamo).mockResolvedValue(null);
+    vi.mocked(repo.hayBloqueo).mockResolvedValue(true);
+
+    await expect(
+      service.asegurarChatDeReclamo(AVISO, RECLAMANTE, REPORTANTE),
+    ).rejects.toMatchObject({ codigo: 'CHAT_BLOQUEADO', httpStatus: 403 });
+    expect(repo.crearMensaje).not.toHaveBeenCalled();
   });
 });

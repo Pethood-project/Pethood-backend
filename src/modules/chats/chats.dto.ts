@@ -78,6 +78,8 @@ export interface UltimoMensajeDto {
    * este mensaje") lo pone el cliente, igual que con la foto o la tarjeta.
    */
   eliminado: boolean;
+  /** Con `eliminado`: no fue su autor, lo ocultó un administrador. */
+  eliminadoPorModeracion: boolean;
 }
 
 /**
@@ -186,6 +188,8 @@ export interface MensajeDto {
    * abriendo la foto hasta que venza.
    */
   eliminado: boolean;
+  /** Con `eliminado`: no fue su autor, lo ocultó un administrador. */
+  eliminadoPorModeracion: boolean;
   /** El mensaje al que éste responde, ya resumido para la cita, o `null` si no responde a nada. */
   respondeA: MensajeCitadoDto | null;
   /** ISO 8601 crudo. La hora la formatea el cliente. */
@@ -221,6 +225,8 @@ export interface MensajeCitadoDto {
 export interface MensajeEliminadoDto {
   chatId: number;
   mensajeId: number;
+  /** Lo ocultó un administrador. Ausente si lo eliminó su autor. */
+  porModeracion?: true;
 }
 
 /**
@@ -367,6 +373,10 @@ export interface CabeceraChatDto {
    * snapshot del momento del pedido: a partir de ahí lo actualiza `chat:presencia`.
    */
   enLinea: boolean;
+  /** Un lado bloqueó al otro: ninguno puede escribir. */
+  bloqueado: boolean;
+  /** Lo bloqueó quien pregunta (o su refugio), así que lo puede levantar. */
+  bloqueadoPorMi: boolean;
   /**
    * En cuántos MINUTOS suele responder el contacto en esta conversación, o `null` si
    * todavía no contestó lo suficiente como para decir algo.

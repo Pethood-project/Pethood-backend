@@ -40,9 +40,15 @@ function sala(
     conRefugio?: boolean;
     contactoDeBaja?: boolean;
     sinContraparte?: boolean;
+    bloqueos?: { id: number; usuarioAlta: number; porRefugio: boolean }[];
   } = {},
 ) {
-  const { conRefugio = false, contactoDeBaja = false, sinContraparte = false } = opciones;
+  const {
+    conRefugio = false,
+    contactoDeBaja = false,
+    sinContraparte = false,
+    bloqueos = [],
+  } = opciones;
 
   return {
     id: 100,
@@ -52,6 +58,7 @@ function sala(
       id: CHAT,
       fechaAlta: FECHA_VIEJA,
       solicitudId: null,
+      bloqueos,
       refugio: conRefugio
         ? {
             id: REFUGIO,
@@ -1257,5 +1264,128 @@ describe('anunciarEstadoDeSolicitud — la línea que avisa que la solicitud ava
 
     expect(error).toHaveBeenCalled();
     error.mockRestore();
+  });
+});
+
+describe('bloquear a un contacto', () => {
+  const MIO = { id: 1, usuarioAlta: USUARIO, porRefugio: false };
+  const SUYO = { id: 2, usuarioAlta: OTRO, porRefugio: false };
+  const DEL_REFUGIO = { id: 3, usuarioAlta: 55, porRefugio: true };
+  const abrir = (opciones: Parameters<typeof sala>[0]) =>
+    vi.mocked(repo.buscarSalaConContacto).mockResolvedValue(sala(opciones) as never);
+  const enviar = () =>
+    service.enviarMensaje({ contenido: 'Hola' }, { usuarioId: USUARIO, chatId: CHAT });
+
+  it('bloquea del lado de la persona', async () => {
+    await service.bloquear(USUARIO, CHAT);
+
+    expect(repo.crearBloqueo).toHaveBeenCalledWith({
+      chatId: CHAT,
+      usuarioId: USUARIO,
+      porRefugio: false,
+    });
+  });
+
+  it('un miembro bloquea en nombre del refugio', async () => {
+    abrir({ conRefugio: true });
+    vi.mocked(repo.buscarRefugioDeUsuario).mockResolvedValue({ refugioId: REFUGIO } as never);
+
+    await service.bloquear(USUARIO, CHAT);
+
+    expect(repo.crearBloqueo).toHaveBeenCalledWith(expect.objectContaining({ porRefugio: true }));
+  });
+
+  it('bloquear dos veces no repite el bloqueo', async () => {
+    abrir({ bloqueos: [MIO] });
+
+    await service.bloquear(USUARIO, CHAT);
+
+    expect(repo.crearBloqueo).not.toHaveBeenCalled();
+  });
+
+  it('desbloquear levanta solo el propio, no el que puso el otro', async () => {
+    abrir({ bloqueos: [MIO, SUYO] });
+
+    await service.desbloquear(USUARIO, CHAT);
+
+    expect(repo.levantarBloqueo).toHaveBeenCalledTimes(1);
+    expect(repo.levantarBloqueo).toHaveBeenCalledWith(MIO.id, USUARIO);
+  });
+
+  it('cualquier miembro levanta el que puso otro miembro del refugio', async () => {
+    abrir({ conRefugio: true, bloqueos: [DEL_REFUGIO] });
+    vi.mocked(repo.buscarRefugioDeUsuario).mockResolvedValue({ refugioId: REFUGIO } as never);
+
+    await service.desbloquear(USUARIO, CHAT);
+
+    expect(repo.levantarBloqueo).toHaveBeenCalledWith(DEL_REFUGIO.id, USUARIO);
+  });
+
+  it.each([
+    ['quien bloqueó', [MIO], 'Bloqueaste'],
+    ['quien fue bloqueado', [SUYO], 'No podés'],
+  ])('%s no puede escribir', async (_caso, bloqueos, texto) => {
+    abrir({ bloqueos });
+
+    await expect(enviar()).rejects.toMatchObject({
+      codigo: 'CHAT_BLOQUEADO',
+      httpStatus: 403,
+      message: expect.stringContaining(texto),
+    });
+    expect(repo.crearMensaje).not.toHaveBeenCalled();
+  });
+
+  it('la cabecera dice quién puede levantarlo y no muestra si está en línea', async () => {
+    vi.mocked(presencia.estaEnLinea).mockReturnValue(true);
+
+    abrir({ bloqueos: [SUYO] });
+    await expect(service.obtenerCabecera(USUARIO, CHAT)).resolves.toMatchObject({
+      bloqueado: true,
+      bloqueadoPorMi: false,
+      enLinea: false,
+    });
+
+    abrir({ bloqueos: [MIO] });
+    await expect(service.obtenerCabecera(USUARIO, CHAT)).resolves.toMatchObject({
+      bloqueado: true,
+      bloqueadoPorMi: true,
+    });
+  });
+
+  it('sin ser parte de la conversación no se bloquea: 403', async () => {
+    vi.mocked(repo.buscarSalaConContacto).mockResolvedValue(null);
+
+    await expect(service.bloquear(USUARIO, CHAT)).rejects.toMatchObject({ httpStatus: 403 });
+  });
+});
+
+describe('ocultarPorModeracion', () => {
+  it('da de baja el mensaje a nombre del administrador y avisa a toda la sala', async () => {
+    vi.mocked(repo.marcasDeParticipantes).mockResolvedValue([
+      marca(USUARIO, null),
+      marca(OTRO, null),
+    ] as never);
+
+    await service.ocultarPorModeracion(99, CHAT, 30);
+
+    expect(repo.darDeBajaMensaje).toHaveBeenCalledWith(30, 99);
+    expect(emisor.emitirMensajeEliminado).toHaveBeenCalledWith(
+      { chatId: CHAT, mensajeId: 30, porModeracion: true },
+      [USUARIO, OTRO],
+    );
+  });
+
+  it('el historial distingue lo que ocultó un moderador de lo que borró su autor', async () => {
+    vi.mocked(repo.listarMensajes).mockResolvedValue([
+      { ...mensaje({ id: 31 }), fechaBaja: FECHA, usuarioBaja: 99 },
+      { ...mensaje({ id: 30 }), fechaBaja: FECHA, usuarioBaja: OTRO },
+    ] as never);
+
+    const { mensajes } = await service.listarHistorial(USUARIO, CHAT, { limite: 30 });
+
+    expect(mensajes.map((m) => [m.eliminado, m.eliminadoPorModeracion])).toEqual([
+      [true, true],
+      [true, false],
+    ]);
   });
 });

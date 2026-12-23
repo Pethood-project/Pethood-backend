@@ -3,6 +3,7 @@ import { autenticar } from '../../middlewares/auth';
 import { requiereRol } from '../../middlewares/roles';
 import { validar } from '../../middlewares/validar';
 import { ROL_API } from '../../shared/roles';
+import { motivoBodySchema } from '../admin-usuarios/admin-usuarios.dto';
 import * as controller from './reportes.controller';
 import { crearReporteSchema, resolverReporteSchema } from './reportes.dto';
 
@@ -18,6 +19,11 @@ adminReportesRouter.use(autenticar, requiereRol(ROL_API.ADMIN));
 
 adminReportesRouter.get('/reportes', controller.listar);
 adminReportesRouter.get('/reportes/:id', controller.obtener);
+adminReportesRouter.patch(
+  '/reportes/:id/ocultar-mensaje',
+  validar(motivoBodySchema),
+  controller.ocultarMensaje,
+);
 adminReportesRouter.patch(
   '/reportes/:id/resolver',
   validar(resolverReporteSchema),

@@ -128,8 +128,9 @@ export interface UltimoMensajeFila {
   imagenUrl: string | null;
   tipo: TipoMensaje;
   fechaAlta: Date;
-  /** El autor lo eliminó: el preview dice "Se eliminó este mensaje". */
+  /** Lo eliminó su autor o, si `usuarioBaja` es otro, lo ocultó un administrador. */
   fechaBaja: Date | null;
+  usuarioBaja: number | null;
 }
 
 /**
@@ -158,7 +159,8 @@ export function ultimoMensajePorChat(chatIds: number[]): Promise<UltimoMensajeFi
            m."mensaje_imagen_url" AS "imagenUrl",
            m."mensaje_tipo"       AS "tipo",
            m."mensaje_fecha_alta" AS "fechaAlta",
-           m."mensaje_fecha_baja" AS "fechaBaja"
+           m."mensaje_fecha_baja" AS "fechaBaja",
+           m."mensaje_usuario_baja" AS "usuarioBaja"
       FROM "mensaje" m
      WHERE m."chat_id" IN (${Prisma.join(chatIds)})
      ORDER BY m."chat_id", m."mensaje_fecha_alta" DESC, m."mensaje_id" DESC
@@ -278,6 +280,10 @@ export function buscarSalaConContacto(usuarioId: number, chatId: number) {
     include: {
       chat: {
         include: {
+          bloqueos: {
+            where: { fechaBaja: null },
+            select: { id: true, usuarioAlta: true, porRefugio: true },
+          },
           refugio: { select: { id: true, nombre: true, imagenUrl: true, fechaBaja: true } },
           participantes: {
             where: { fechaBaja: null, usuarioId: { not: usuarioId } },
@@ -298,6 +304,30 @@ export function buscarSalaConContacto(usuarioId: number, chatId: number) {
       },
     },
   });
+}
+
+/**
+ * Con `skipDuplicates`, dos toques a la vez dejan uno solo: lo sostienen los índices únicos
+ * parciales de la tabla.
+ */
+export function crearBloqueo(datos: { chatId: number; usuarioId: number; porRefugio: boolean }) {
+  const { chatId, usuarioId, porRefugio } = datos;
+  return prisma.chatBloqueo.createMany({
+    data: [{ chatId, porRefugio, ...datosAlta(usuarioId) }],
+    skipDuplicates: true,
+  });
+}
+
+export function levantarBloqueo(id: number, usuarioId: number) {
+  return prisma.chatBloqueo.updateMany({
+    where: { id, fechaBaja: null },
+    data: datosBaja(usuarioId),
+  });
+}
+
+/** ¿Alguno de los dos lados bloqueó al otro? */
+export async function hayBloqueo(chatId: number): Promise<boolean> {
+  return (await prisma.chatBloqueo.count({ where: { chatId, fechaBaja: null } })) > 0;
 }
 
 /**
@@ -377,7 +407,7 @@ export function crearMensaje(datos: {
 }
 
 /**
- * Baja lógica de un mensaje: el autor lo eliminó.
+ * Baja lógica de un mensaje: el autor lo eliminó, o un administrador lo ocultó.
  *
  * **La fila no se borra, ni sus adjuntos.** La sala la sigue listando como el aviso "Se
  * eliminó este mensaje" —y las respuestas que lo citaban siguen apuntando a algo—, y si alguien

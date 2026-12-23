@@ -43,6 +43,7 @@ function sala(opciones: { conRefugio?: boolean; contactoDeBaja?: boolean } = {})
             fechaBaja: null,
           }
         : null,
+      bloqueos: [],
       participantes: [
         {
           usuarioId: OTRO,

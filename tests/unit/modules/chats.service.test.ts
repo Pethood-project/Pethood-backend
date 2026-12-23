@@ -220,6 +220,7 @@ describe('listarConversaciones — vista previa del último mensaje', () => {
       tieneImagen: false,
       tieneVideo: false,
       eliminado: false,
+      eliminadoPorModeracion: false,
     });
   });
 

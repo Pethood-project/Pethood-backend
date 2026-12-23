@@ -118,6 +118,15 @@ function resolverContacto(
   };
 }
 
+/** Se dio de baja y no fue su autor: lo ocultó un administrador. */
+function ocultoPorModeracion(mensaje: {
+  usuarioId: number;
+  fechaBaja?: Date | null;
+  usuarioBaja?: number | null;
+}): boolean {
+  return mensaje.fechaBaja != null && mensaje.usuarioBaja !== mensaje.usuarioId;
+}
+
 function aConversacion(
   membresia: MembresiaConChat,
   usuarioId: number,
@@ -153,6 +162,7 @@ function aConversacion(
             tieneVideo: imagenUrl !== null && tipoDeUrl(imagenUrl) === 'VIDEO',
             tipo: ultimo.tipo,
             eliminado,
+            eliminadoPorModeracion: ocultoPorModeracion(ultimo),
           }
         : null,
       noLeidos: noLeidos.get(chat.id) ?? 0,
@@ -309,6 +319,7 @@ interface MensajeFila {
   /** Opcionales: las filas que no pasan por el `include` de la cita (tarjetas) no los traen. */
   mascotaId?: number | null;
   fechaBaja?: Date | null;
+  usuarioBaja?: number | null;
   mensajeRespondido?: CitaFila | null;
 }
 
@@ -460,6 +471,7 @@ function aMensajeDto(
         : null,
     ubicacion: !eliminado && mensaje.tipo === 'UBICACION_REFUGIO' ? ubicacion : null,
     eliminado,
+    eliminadoPorModeracion: ocultoPorModeracion(mensaje),
     // Un eliminado tampoco muestra a qué respondía: en su lugar va sólo el aviso.
     respondeA: eliminado || !mensaje.mensajeRespondido ? null : aCita(mensaje.mensajeRespondido),
     fechaAlta: mensaje.fechaAlta.toISOString(),
@@ -678,12 +690,15 @@ export async function obtenerCabecera(usuarioId: number, chatId: number): Promis
   // El tiempo de respuesta se mide contra QUIEN CONTESTA, que es una persona aunque la
   // contraparte se muestre como refugio: un refugio no emite mensajes, los emite su gente.
   const quienResponde = sala.chat.participantes[0]?.usuarioId ?? null;
+  const bloqueado = sala.chat.bloqueos.length > 0;
 
   return {
     chatId: sala.chatId,
     contacto,
     // Un refugio es una institución, no una sesión: sólo las personas se conectan.
-    enLinea: contacto.tipo === 'USUARIO' && estaEnLinea(contacto.id),
+    enLinea: contacto.tipo === 'USUARIO' && !bloqueado && estaEnLinea(contacto.id),
+    bloqueado,
+    bloqueadoPorMi: bloqueoPropio(usuarioId, refugio?.refugioId ?? null, sala) !== undefined,
     minutosRespuesta: quienResponde === null ? null : minutosDeRespuesta(ultimos, quienResponde),
     solicitud: solicitud === null ? null : aSolicitudEnChat(solicitud),
     aviso: avisoFila === null ? null : aAvisoEnChat(avisoFila),
@@ -804,8 +819,8 @@ async function exigirMensajeRespondible(chatId: number, mensajeId: number): Prom
 }
 
 /**
- * Guard de todo lo que se escribe en la sala (texto o tarjeta): tiene que haber contraparte y
- * su cuenta tiene que seguir activa. Devuelve el contacto y el refugio de quien escribe, que
+ * Guard de todo lo que se escribe en la sala (texto o tarjeta): tiene que haber contraparte, su
+ * cuenta tiene que seguir activa y ninguno de los dos puede haber bloqueado al otro. Devuelve el contacto y el refugio de quien escribe, que
  * las tarjetas necesitan para sus propias reglas.
  */
 async function exigirContactoParaEscribir(
@@ -830,7 +845,50 @@ async function exigirContactoParaEscribir(
     );
   }
 
+  if (sala.chat.bloqueos.length > 0) {
+    throw new AppError(
+      'CHAT_BLOQUEADO',
+      bloqueoPropio(usuarioId, refugioDelUsuario, sala)
+        ? 'Bloqueaste a este contacto. Desbloquealo para volver a escribirle'
+        : 'No podés escribir en esta conversación',
+      403,
+    );
+  }
+
   return { contacto, refugioDelUsuario };
+}
+
+// ─────────────── Bloquear a un contacto ───────────────
+
+/** El bloqueo que puso quien pregunta: el suyo o, si habla como refugio, el de su refugio. */
+function bloqueoPropio(usuarioId: number, refugioDelUsuario: number | null, sala: SalaConContacto) {
+  const comoRefugio = hablaComoRefugio(sala, refugioDelUsuario);
+
+  return sala.chat.bloqueos.find((bloqueo) =>
+    comoRefugio ? bloqueo.porRefugio : !bloqueo.porRefugio && bloqueo.usuarioAlta === usuarioId,
+  );
+}
+
+/**
+ * Bloquea la conversación: nadie puede escribir hasta que la desbloquee quien la bloqueó. Lo ya
+ * escrito se sigue leyendo, y las solicitudes en curso no se tocan: tienen su propio cierre.
+ */
+export async function bloquear(usuarioId: number, chatId: number): Promise<void> {
+  const sala = await exigirSala(usuarioId, chatId);
+  const refugioId = (await repo.buscarRefugioDeUsuario(usuarioId))?.refugioId ?? null;
+
+  if (bloqueoPropio(usuarioId, refugioId, sala)) return;
+
+  await repo.crearBloqueo({ chatId, usuarioId, porRefugio: hablaComoRefugio(sala, refugioId) });
+}
+
+/** Levanta el bloqueo propio. Si el otro lado también bloqueó, el suyo sigue. */
+export async function desbloquear(usuarioId: number, chatId: number): Promise<void> {
+  const sala = await exigirSala(usuarioId, chatId);
+  const refugioId = (await repo.buscarRefugioDeUsuario(usuarioId))?.refugioId ?? null;
+  const bloqueo = bloqueoPropio(usuarioId, refugioId, sala);
+
+  if (bloqueo) await repo.levantarBloqueo(bloqueo.id, usuarioId);
 }
 
 export interface ContextoEnvio {
@@ -988,6 +1046,24 @@ export async function eliminarMensaje(
   ]);
 
   return resultado;
+}
+
+/**
+ * Un administrador oculta un mensaje reportado. Es la misma baja que la del autor, a nombre del
+ * administrador: así la sala puede decir quién lo sacó. Las validaciones son de `reportes`.
+ */
+export async function ocultarPorModeracion(
+  adminId: number,
+  chatId: number,
+  mensajeId: number,
+): Promise<void> {
+  await repo.darDeBajaMensaje(mensajeId, adminId);
+
+  const participantes = await repo.marcasDeParticipantes(chatId);
+  emisor.emitirMensajeEliminado(
+    { chatId, mensajeId, porModeracion: true },
+    participantes.map((participante) => participante.usuarioId),
+  );
 }
 
 // ─────────────── Tarjetas que manda una persona (2026-10-12) ───────────────
@@ -1614,6 +1690,15 @@ export async function asegurarChatDeReclamo(
   const yaAnunciado = await repo.buscarMensajeDeReclamo(animalPerdidoId, chatId);
 
   if (yaAnunciado) return { chatId, nueva: false };
+
+  // La tarjeta avisa a quien publicó: con un bloqueo de por medio sería una forma de esquivarlo.
+  if (await repo.hayBloqueo(chatId)) {
+    throw new AppError(
+      'CHAT_BLOQUEADO',
+      'No podés iniciar una conversación con quien publicó este aviso',
+      403,
+    );
+  }
 
   const aviso = await repo.buscarAvisoParaChat(animalPerdidoId);
 

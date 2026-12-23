@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from 'express';
 import { AppError } from '../../middlewares/errorHandler';
 import { idDeParametro, responder } from '../../shared/responder';
+import type { MotivoBody } from '../admin-usuarios/admin-usuarios.dto';
 import {
   filtrosReportesSchema,
   type CrearReporteBody,
@@ -28,6 +29,14 @@ export const listar = responder(async (req) => {
 });
 
 export const obtener = responder((req) => service.obtener(idDeParametro(req)));
+
+export const ocultarMensaje = responder((req) =>
+  service.ocultarMensaje(
+    req.usuario!.usuarioId,
+    idDeParametro(req),
+    (req.body as MotivoBody).motivo,
+  ),
+);
 
 /** HU-3.7. */
 export const resolver = responder((req) =>

@@ -14,6 +14,7 @@ import { registrarAuditoria } from '../../shared/logAuditoria';
 import { etiquetaUbicacion } from '../../shared/ubicacion';
 import { firmarUrlsArchivo } from '../../shared/urlFirmada';
 import type { CrearReporteBody, FiltrosReportes, ResolverReporteBody } from './reportes.dto';
+import * as chats from '../chats/chats.service';
 import * as notificaciones from '../notificaciones/notificaciones.service';
 import * as repo from './reportes.repository';
 
@@ -247,7 +248,7 @@ async function cargarObjeto(
       if (!o || o.tipo !== 'TEXTO') return null;
       return {
         etiqueta: recortar(o.contenido || 'Mensaje con imágenes'),
-        // DE_BAJA si su autor lo eliminó después del reporte.
+        // DE_BAJA si su autor lo eliminó después del reporte, o si ya lo ocultó un administrador.
         estado: estadoDe(o.fechaBaja),
         imagenUrl: null,
         usuarioId: o.usuarioId,
@@ -421,6 +422,44 @@ export async function obtener(id: number) {
       }),
     },
   };
+}
+
+/**
+ * Oculta el mensaje reportado a los dos lados de la conversación. Solo se llega por un reporte:
+ * un administrador no anda por los chats. No resuelve el reporte, como las demás acciones.
+ */
+export async function ocultarMensaje(adminId: number, id: number, motivo: string) {
+  const reporte = await repo.buscarReporte(id);
+  if (!reporte) throw new AppError('NO_ENCONTRADO', 'El reporte no existe', 404);
+
+  const mensaje =
+    reporte.tipo === 'MENSAJE' ? await repo.BUSCAR_OBJETO.MENSAJE(reporte.objetoId, true) : null;
+  if (!mensaje || mensaje.tipo !== 'TEXTO') {
+    throw new AppError('REPORTE_SIN_MENSAJE', 'Este reporte no es de un mensaje', 409);
+  }
+  if (mensaje.fechaBaja) {
+    throw new AppError('MENSAJE_YA_ELIMINADO', 'El mensaje ya no se ve en la conversación', 409);
+  }
+
+  await chats.ocultarPorModeracion(adminId, mensaje.chatId, mensaje.id);
+  await notificaciones.notificar({
+    usuarioId: mensaje.usuarioId,
+    tipo: 'MODERACION_BAJA',
+    mensaje: `Un administrador ocultó un mensaje tuyo del chat. Motivo: ${motivo}`,
+    entidadTipo: 'CHAT',
+    entidadId: mensaje.chatId,
+    canal: { push: true },
+    usuarioAlta: adminId,
+  });
+  await registrarAuditoria({
+    usuarioId: adminId,
+    accion: 'OCULTAR_MENSAJE',
+    entidad: 'Mensaje',
+    entidadId: mensaje.id,
+    detalle: `reporte=${id} motivo=${motivo}`,
+  });
+
+  return obtener(id);
 }
 
 /** HU-3.7. Marca el reporte y avisa al reportante; no actúa sobre el objeto. */

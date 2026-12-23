@@ -63,6 +63,10 @@ chatsRouter.post(
 // mensaje". Que sea del autor lo verifica el service; el ámbito, como en el resto de la sala.
 chatsRouter.delete('/:chatId/mensajes/:mensajeId', delAmbito, controller.eliminarMensaje);
 
+// Bloquear al contacto: nadie escribe hasta que lo levante quien lo puso (o su refugio).
+chatsRouter.post('/:chatId/bloqueo', delAmbito, controller.bloquear);
+chatsRouter.delete('/:chatId/bloqueo', delAmbito, controller.desbloquear);
+
 // Tarjetas de la hoja "Enviar en el chat" que manda una persona (2026-10-12). Cada par es un
 // GET para el diálogo que pregunta antes y un POST que deja la tarjeta.
 //

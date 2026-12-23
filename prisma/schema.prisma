@@ -952,8 +952,31 @@ model Chat {
 
   participantes UsuarioChat[]
   mensajes      Mensaje[]
+  bloqueos      ChatBloqueo[]
 
   @@map("chat")
+}
+
+// Un lado de la sala bloqueó al otro: mientras haya uno vigente, nadie escribe. Levantarlo es
+// su baja lógica. La migración `20261223220000_chat_bloqueo` agrega dos índices únicos
+// PARCIALES (uno vigente por lado) que Prisma no sabe expresar.
+model ChatBloqueo {
+  id     Int @id @default(autoincrement()) @map("chat_bloqueo_id")
+  chatId Int @map("chat_id")
+
+  // De qué lado es. El del refugio es de la institución: lo levanta cualquiera de sus
+  // miembros, aunque quien bloqueó ya no esté. El de una persona, solo ella (`usuarioAlta`).
+  porRefugio Boolean @map("chat_bloqueo_por_refugio")
+
+  usuarioAlta Int       @map("chat_bloqueo_usuario_alta")
+  fechaAlta   DateTime  @default(now()) @map("chat_bloqueo_fecha_alta")
+  usuarioBaja Int?      @map("chat_bloqueo_usuario_baja")
+  fechaBaja   DateTime? @map("chat_bloqueo_fecha_baja")
+
+  chat Chat @relation(fields: [chatId], references: [id])
+
+  @@index([chatId])
+  @@map("chat_bloqueo")
 }
 
 // Además del índice de abajo, la tabla tiene un índice PARCIAL que Prisma no sabe expresar
@@ -1046,7 +1069,8 @@ model Mensaje {
   usuarioAlta Int      @map("mensaje_usuario_alta")
   fechaAlta   DateTime @default(now()) @map("mensaje_fecha_alta")
 
-  // El autor eliminó el mensaje. La fila y sus adjuntos se conservan —moderación los sigue
+  // El autor eliminó el mensaje, o lo ocultó un administrador (`usuarioBaja` no es el autor).
+  // La fila y sus adjuntos se conservan —moderación los sigue
   // viendo si alguien lo había reportado—, pero a la sala la API le manda sólo el aviso
   // "Se eliminó este mensaje", sin contenido ni adjuntos.
   usuarioBaja Int?      @map("mensaje_usuario_baja")

@@ -71,6 +71,24 @@ export async function obtenerCabecera(
   }
 }
 
+export async function bloquear(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    await service.bloquear(req.usuario!.usuarioId, exigirChatId(req));
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+}
+
+export async function desbloquear(req: Request, res: Response, next: NextFunction): Promise<void> {
+  try {
+    await service.desbloquear(req.usuario!.usuarioId, exigirChatId(req));
+    res.status(204).end();
+  } catch (err) {
+    next(err);
+  }
+}
+
 /**
  * HU-5.2. Historial paginado por cursor.
  *

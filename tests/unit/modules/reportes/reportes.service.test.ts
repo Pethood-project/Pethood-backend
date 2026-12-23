@@ -30,10 +30,16 @@ vi.mock('../../../../src/shared/logAuditoria', () => ({
   registrarAuditoria: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock('../../../../src/modules/chats/chats.service', () => ({ ocultarPorModeracion: vi.fn() }));
+vi.mock('../../../../src/modules/notificaciones/notificaciones.service');
+
+import * as chats from '../../../../src/modules/chats/chats.service';
+import * as notificaciones from '../../../../src/modules/notificaciones/notificaciones.service';
 import * as repo from '../../../../src/modules/reportes/reportes.repository';
 import {
   crearReporte,
   obtener,
+  ocultarMensaje,
   resolver,
   VENTANA_CONTEXTO_MENSAJES,
 } from '../../../../src/modules/reportes/reportes.service';
@@ -514,5 +520,66 @@ describe('obtener: vista del objeto según el tipo', () => {
     const contexto = (await obtener(80)).objeto.contexto!;
 
     expect(contexto[0]!.imagenes[0]).toMatch(/^\/api\/v1\/archivos\/chats\/a\.jpg\?.*sig=/);
+  });
+});
+
+describe('ocultarMensaje', () => {
+  const REPORTE = {
+    id: 3,
+    tipo: 'MENSAJE' as const,
+    objetoId: 30,
+    motivo: MOTIVO,
+    respuesta: null,
+    resuelto: false,
+    usuarioAlta: 5,
+    fechaAlta: new Date(),
+    usuarioModificacion: null,
+    fechaModificacion: null,
+  };
+  const fila = (cambios = {}) =>
+    ({
+      id: 30,
+      contenido: 'Un insulto',
+      tipo: 'TEXTO',
+      usuarioId: 4,
+      chatId: 8,
+      fechaBaja: null,
+      ...cambios,
+    }) as never;
+
+  beforeEach(() => {
+    vi.mocked(chats.ocultarPorModeracion).mockReset();
+    vi.mocked(notificaciones.notificar).mockReset();
+    mockedRepo.buscarReporte.mockResolvedValue(REPORTE as never);
+    mockedRepo.listarPersonas.mockResolvedValue([]);
+    mockedRepo.contarPorObjeto.mockResolvedValue(new Map() as never);
+    mockedRepo.ventanaDeMensajes.mockResolvedValue([]);
+    buscar.MENSAJE.mockResolvedValue(fila());
+  });
+
+  it('oculta el mensaje reportado y le avisa al autor con el motivo', async () => {
+    await ocultarMensaje(99, 3, 'Insultos');
+
+    expect(chats.ocultarPorModeracion).toHaveBeenCalledWith(99, 8, 30);
+    expect(notificaciones.notificar).toHaveBeenCalledWith(
+      expect.objectContaining({ usuarioId: 4, mensaje: expect.stringContaining('Insultos') }),
+    );
+  });
+
+  it('un reporte de otra cosa no tiene mensaje que ocultar: 409', async () => {
+    mockedRepo.buscarReporte.mockResolvedValue({ ...REPORTE, tipo: 'USUARIO' } as never);
+
+    await expect(ocultarMensaje(99, 3, 'x')).rejects.toMatchObject({ httpStatus: 409 });
+    expect(chats.ocultarPorModeracion).not.toHaveBeenCalled();
+  });
+
+  it('si ya no estaba visible responde 409 y no avisa', async () => {
+    buscar.MENSAJE.mockResolvedValue(fila({ fechaBaja: new Date() }));
+
+    await expect(ocultarMensaje(99, 3, 'x')).rejects.toMatchObject({
+      codigo: 'MENSAJE_YA_ELIMINADO',
+      httpStatus: 409,
+    });
+    expect(notificaciones.notificar).not.toHaveBeenCalled();
   });
 });
