@@ -84,8 +84,8 @@ Contrato visual completo en API.ADMIN.md. El backend valida todo; el frontend so
 
 1. Solo rol `Administrador` (`middlewares/roles.ts`) en todos los endpoints.
 2. **Transiciones de usuario** (service, no controller):
-   - `Pendiente_Verificacion` --verificar--> `Activo`
-   - `Activo` --suspender--> `Suspendido` --reactivar--> `Activo`
+   - `Pendiente_Verificacion` o `Activo` sin verificar --verificar--> `Activo` + `verificado=true` (las cuentas de la app nacen `Activo`)
+   - `Activo` --suspender--> `Suspendido` --reactivar--> `Activo`. Suspender y dar de baja cortan las sesiones y el chat en el momento.
    - baja: permitida desde cualquier estado activo/en verificación/suspendido → setea `fechaBaja`, `usuarioBaja` y estado `Inactivo`.
    - La baja **no tiene reversión por API** (reingreso = flujo de registro; evita semántica ambigua de "resucitar" cuentas con contenido asociado).
 3. **Verificar usuario exige datos**: si `dni` o `telefono` son null (ej. cuenta Google) → `409 DATOS_INCOMPLETOS`. No se puede verificar lo que no existe.

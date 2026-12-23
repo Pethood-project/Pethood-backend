@@ -22,15 +22,15 @@ Usuario, Rol, Usuario_Rol, Bio_Usuario, Refugio, Refugio_Miembro (ver MODELO_DAT
 |---|---|---|---|
 | POST | /api/v1/auth/registro | público | Crea usuario (JSON o multipart con foto opcional `imagen`; si `R2_ENABLED=true` sube a R2 y guarda solo la URL) |
 | POST | /api/v1/auth/login | público | Devuelve JWT + datos básicos del usuario |
-| POST | /api/v1/auth/logout | JWT | Invalida sesión (client-side; opcional blacklist) |
+| POST | /api/v1/auth/logout | JWT | Cierra la sesión de ese dispositivo (client-side: las demás siguen, HU-1.2) |
 | POST | /api/v1/auth/google | público | Login/registro con ID token de Google (mobile) |
 | GET | /api/v1/auth/google | público | Redirige al consentimiento OAuth 2.0 de Google (web) |
 | GET | /api/v1/auth/google/callback | público | Intercambia el code de Google y redirige al frontend con JWT |
-| POST | /api/v1/auth/recuperar | público | Envía (o, en dev, devuelve) un código de 6 dígitos para resetear. No revela si el email existe. |
+| POST | /api/v1/auth/recuperar | público | Envía un código de 6 dígitos para resetear. No revela si el email existe. Solo lo devuelve en la respuesta con `DEVOLVER_CODIGO_RECUPERACION=true` fuera de producción. |
 | POST | /api/v1/auth/resetear | público | Cambia la contraseña con email + código válido |
 | GET | /api/v1/usuarios/me | JWT | Perfil propio (datos, foto, barrio/ciudad, conteos de mascotas/favoritos y valoración) |
 | PATCH | /api/v1/usuarios/me | JWT | Edita nombre, apellido, email, teléfono, ubicación y foto (`multipart` campo `imagen`) |
-| PATCH | /api/v1/usuarios/me/password | JWT | Cambia contraseña (exige la actual si la cuenta ya tiene una) |
+| PATCH | /api/v1/usuarios/me/password | JWT | Cambia contraseña (exige la actual si la cuenta ya tiene una). Corta las demás sesiones → 200 `{ token }` nuevo para el dispositivo que la cambió |
 
 Ejemplo registro:
 
@@ -66,6 +66,9 @@ Errores: `400 VALIDACION`, `409 EMAIL_DUPLICADO`, `401 CREDENCIALES_INVALIDAS`, 
 4. Refugio nuevo nace `PEND_VERIFICACION` hasta aprobación del admin (spec 008); mientras tanto puede completar su perfil pero no publicar.
 5. JWT expira (ej. 7 días); rutas privadas exigen token válido; rutas de refugio exigen rol MIEMBRO_REFUGIO.
 6. Registro y cambios de contraseña generan entrada en LogAuditoria.
+7. **Sesión vigente:** el JWT solo dice quién es. En cada pedido y al conectar el chat se leen de la base el estado, los roles y `usuario_version_sesion` (`auth.sesion.ts`). Cuenta suspendida o de baja, o versión distinta a la del token → `401 NO_AUTENTICADO`. Suben la versión: cambiar o restablecer la contraseña, suspender y dar de baja.
+8. **Cuenta cerrada por su dueño (HU-1.8):** registrarse con ese email da `409 EMAIL_DUPLICADO`, como con cualquier cuenta. Se recupera entrando con la contraseña o con Google, o con el código de `/auth/recuperar`; el login la reactiva.
+9. **Google prueba el email, no la identidad:** no toca `usuario_verificado`, que solo otorga un administrador (spec 002.1).
 
 ## 7. Criterios de aceptación
 
@@ -87,3 +90,4 @@ Token expirado (401 + redirección a login) · doble submit de registro (idempot
 - 2026-07-06: spec inicial generada a partir de historias de usuario (Integrante 1). Pendiente revisión del equipo.
 - 2026-08-17: se agrega OAuth 2.0 con Google. El registro mobile envía `nombre`, `apellido`, `email`, `password`, `fechaNacimiento` y `telefono` (DNI opcional). `usuario_dni` y `usuario_contraseña` pasan a ser nullable para cuentas Google. El JWT incluye `usuarioId`, `id` (alias), `email` y `roles` en códigos de API (`ADOPTANTE` / `MIEMBRO_REFUGIO` / `ADMIN`).
 - 2026-08-18: HU-1.3 a HU-1.6. `GET/PATCH /usuarios/me` cubren visualizar/editar/completar perfil (foto + barrio/ciudad). La foto se persiste en R2 si está habilitado, o en disco local. `POST /auth/recuperar` genera un código de 6 dígitos (en development/test viaja en la respuesta porque no hay SMTP). `POST /auth/resetear` lo consume. `PATCH /usuarios/me/password` actualiza la contraseña estando autenticado.
+- 2026-12-23: revisión de seguridad. El registro ya no reactiva una cuenta dada de baja (permitía tomarla conociendo el email); la suspensión, la baja y el cambio de contraseña cortan las sesiones abiertas; Google deja de otorgar la verificación de identidad y de pisar la foto; el código de recuperación exige una variable explícita para viajar en la respuesta.

@@ -47,7 +47,7 @@ Dos frontends distintos consumiendo **una única API REST** de este backend. El 
 
 1. **Auditoría obligatoria en todas las entidades**: `usuario_alta`, `fecha_alta`, `usuario_modificacion`, `fecha_modificacion`, `usuario_baja`, `fecha_baja`. Bajas siempre lógicas, nunca DELETE físico (excepciones: `Mensaje` tiene alta y baja lógica —la del autor al eliminarlo— pero nunca modificación; `Historia_Clinica` nunca se actualiza).
 2. **RBAC** vía middleware. Roles: administrador global, refugio (validado/no validado), adoptante.
-3. **Sesión stateless con JWT**, sin sesiones server-side.
+3. **Sesión stateless con JWT**, sin sesiones server-side. El token solo identifica: estado, roles y versión de sesión se leen de la base en cada pedido (`modules/auth/auth.sesion.ts`), nunca del token.
 4. **Compresión asíncrona de imágenes** en middleware antes de persistir cualquier archivo multimedia.
 5. **Validación de campos estricta**: DNI 7-8 dígitos numéricos, email con `@` y dominio, nombres solo alfabéticos, imágenes/documentos ≤5MB, fechas nunca vacías/cero/negativas.
 6. **Feedback visual** (toasts, voseo rioplatense) y modales de confirmación en acciones críticas.
