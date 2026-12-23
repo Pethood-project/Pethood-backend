@@ -86,10 +86,7 @@ function esBajaAutoReactivable(usuario: UsuarioConRoles): boolean {
   return usuario.fechaBaja !== null && usuario.usuarioBaja === usuario.id;
 }
 
-async function reactivarCuentaPropia(
-  usuario: UsuarioConRoles,
-  extras: authRepo.DatosReactivarCuenta = {},
-): Promise<UsuarioConRoles> {
+async function reactivarCuentaPropia(usuario: UsuarioConRoles): Promise<UsuarioConRoles> {
   const estado = await authRepo.buscarEstadoPorNombre(ESTADO_USUARIO.ACTIVO);
   if (!estado) {
     throw new AppError(
@@ -99,7 +96,7 @@ async function reactivarCuentaPropia(
     );
   }
 
-  const reactivado = await authRepo.reactivarCuenta(usuario.id, estado.id, extras);
+  const reactivado = await authRepo.reactivarCuenta(usuario.id, estado.id);
 
   await registrarAuditoria({
     usuarioId: usuario.id,
@@ -218,8 +215,9 @@ export async function registrar(
     );
   }
 
-  const existente = await authRepo.buscarPorEmail(body.email);
-  if (existente && !esBajaAutoReactivable(existente)) {
+  // También si la cuenta está dada de baja: acá nadie probó ser dueño del correo. Se recupera
+  // entrando con la contraseña o con Google, o con el código de `solicitarRecuperacion`.
+  if (await authRepo.buscarPorEmail(body.email)) {
     throw new AppError('EMAIL_DUPLICADO', 'Ya existe una cuenta con ese correo.', 409);
   }
 
@@ -248,20 +246,6 @@ export async function registrar(
     latitud: ubicacion?.latitud,
     longitud: ubicacion?.longitud,
   };
-
-  if (existente) {
-    const usuario = await reactivarCuentaPropia(existente, {
-      nombre: body.nombre,
-      apellido: body.apellido,
-      contrasena: hash,
-      telefono: body.telefono,
-      dni: body.dni,
-      fechaNacimiento,
-      imagenUrl,
-      ...datosUbicacion,
-    });
-    return aRespuesta(usuario);
-  }
 
   const { estado, rol } = await exigirCatalogos(body.rol);
   const usuario = await authRepo.crearUsuarioConRol(
@@ -430,6 +414,9 @@ const MENSAJE_RECUPERAR =
 
 function puedeRecuperar(usuario: UsuarioConRoles): boolean {
   if (usuario.email === EMAIL_SISTEMA) return false;
+  // Quien cerró su propia cuenta la recupera así: el código prueba que el correo es suyo y el
+  // login siguiente la reactiva.
+  if (esBajaAutoReactivable(usuario)) return true;
   const estado = usuario.estado.nombre;
   return estado !== ESTADO_USUARIO.SUSPENDIDO && estado !== ESTADO_USUARIO.INACTIVO;
 }
@@ -459,7 +446,9 @@ export async function solicitarRecuperacion(body: RecuperarBody): Promise<Respue
     texto: `Tu código es ${codigo}. Vence en poco tiempo. Si no lo pediste vos, ignorá este mensaje.`,
   });
 
-  if (env.NODE_ENV !== 'production') {
+  // Variable explícita y no solo NODE_ENV: si en un servidor falta NODE_ENV vale «development»,
+  // y devolver el código deja cambiar la contraseña de cualquiera.
+  if (env.DEVOLVER_CODIGO_RECUPERACION && env.NODE_ENV !== 'production') {
     console.info(`[auth] Código de recuperación para ${usuario.email}: ${codigo}`);
     return { mensaje: MENSAJE_RECUPERAR, codigo };
   }
@@ -477,8 +466,8 @@ export async function resetearPassword(body: ResetearBody): Promise<void> {
     );
   }
 
-  const usuario = await authRepo.buscarPorId(usuarioId);
-  if (!usuario || usuario.email !== body.email) {
+  const usuario = await authRepo.buscarPorEmail(body.email);
+  if (!usuario || usuario.id !== usuarioId || !puedeRecuperar(usuario)) {
     throw new AppError(
       'CODIGO_INVALIDO',
       'El código es inválido o expiró. Pedí uno nuevo e intentalo de nuevo.',

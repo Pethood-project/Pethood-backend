@@ -225,32 +225,10 @@ export async function actualizarContrasena(usuarioId: number, hash: string): Pro
   });
 }
 
-export type DatosReactivarCuenta = Partial<
-  Pick<
-    DatosNuevoUsuario,
-    | 'nombre'
-    | 'apellido'
-    | 'contrasena'
-    | 'telefono'
-    | 'dni'
-    | 'fechaNacimiento'
-    | 'googleId'
-    | 'imagenUrl'
-    | 'verificado'
-    | 'provincia'
-    | 'localidad'
-    | 'calleAltura'
-    | 'mapaUrl'
-    | 'latitud'
-    | 'longitud'
-  >
->;
-
 /** HU-1.8: vuelve a dar de alta una cuenta que el propio usuario había dado de baja. */
 export async function reactivarCuenta(
   usuarioId: number,
   estadoActivoId: number,
-  extras: DatosReactivarCuenta = {},
 ): Promise<UsuarioConRoles> {
   return prisma.usuario.update({
     where: { id: usuarioId },
@@ -258,7 +236,6 @@ export async function reactivarCuenta(
       estadoId: estadoActivoId,
       fechaBaja: null,
       usuarioBaja: null,
-      ...extras,
       ...datosModificacion(usuarioId),
     },
     include: includeUsuario,

@@ -21,6 +21,9 @@ const envSchema = z.object({
   // Saltos de proxy delante del server (0 = ninguno). El rate limit por IP lo necesita para ver la IP real.
   TRUST_PROXY: z.coerce.number().int().min(0).default(0),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+  // Solo para desarrollo sin SMTP: /auth/recuperar devuelve el código en la respuesta y lo
+  // escribe en la consola. Apagada por defecto, y en producción se ignora.
+  DEVOLVER_CODIGO_RECUPERACION: z.preprocess(toBoolean, z.boolean()),
   GOOGLE_CLIENT_ID: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
   GOOGLE_CLIENT_SECRET: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
   GOOGLE_REDIRECT_URI: z.preprocess(emptyToUndefined, z.string().url().optional()),
