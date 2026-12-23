@@ -8,7 +8,8 @@
  *
  * ## Los dos destinos
  *
- * - **Cloudflare R2** (object storage) cuando `R2_ENABLED=true`. Es el destino correcto.
+ * - **Cloudflare R2** (object storage) cuando `R2_ENABLED=true`. Es el destino correcto. Usa dos
+ *   buckets: el público, que se lee directo, y uno privado para lo de `archivosPrivados.ts`.
  * - **Disco local** (`uploads/`, servido desde `/api/v1/archivos`) cuando no.
  *
  * ## Por qué importa
@@ -34,13 +35,24 @@
  * (`/api/v1/archivos/…`) las viejas y absolutas (`https://…r2.dev/…`) las nuevas. Por eso
  * `borrarImagen` decide por la **forma de la URL** y no por `R2_ENABLED`: así sigue borrando
  * bien lo que se guardó antes de la migración, y también si algún día R2 se apaga.
+ *
+ * Lo privado es la excepción: tiene la misma ruta relativa en los dos destinos, para pasar
+ * siempre por la firma de `urlFirmada.ts`. Como la ruta no dice dónde está, se borra de los dos.
  */
 import { randomUUID } from 'node:crypto';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
+import { esRutaPrivada } from './archivosPrivados';
 import { extensionPara } from './extensiones';
-import { borrarArchivo, esUrlDeR2, r2Habilitado, subirArchivo } from './r2';
+import {
+  borrarArchivo,
+  borrarArchivoPrivado,
+  esUrlDeR2,
+  r2Habilitado,
+  subirArchivo,
+  subirArchivoPrivado,
+} from './r2';
 
 export const DIRECTORIO_UPLOADS = join(__dirname, '..', '..', 'uploads');
 export const RUTA_PUBLICA_ARCHIVOS = '/api/v1/archivos';
@@ -59,6 +71,13 @@ async function guardarEnDisco(archivo: ArchivoEnMemoria, subcarpeta: string): Pr
   await writeFile(join(destino, nombre), archivo.buffer);
 
   return `${RUTA_PUBLICA_ARCHIVOS}/${subcarpeta}/${nombre}`;
+}
+
+/** Sube al bucket privado y devuelve la misma ruta relativa que tendría en disco. */
+async function guardarPrivadoEnR2(archivo: ArchivoEnMemoria, subcarpeta: string): Promise<string> {
+  const clave = `${subcarpeta}/${randomUUID()}.${extensionPara(archivo.mimetype)}`;
+  await subirArchivoPrivado(archivo, clave);
+  return `${RUTA_PUBLICA_ARCHIVOS}/${clave}`;
 }
 
 /** Borra del disco local. No lanza: se usa para compensar, y el error que importa es el otro. */
@@ -80,7 +99,10 @@ async function borrarDelDisco(urlPublica: string): Promise<void> {
  * destinos: es la carpeta en disco y el prefijo de la key en el bucket.
  */
 export function guardarImagen(archivo: ArchivoEnMemoria, subcarpeta: string): Promise<string> {
-  return r2Habilitado() ? subirArchivo(archivo, subcarpeta) : guardarEnDisco(archivo, subcarpeta);
+  if (!r2Habilitado()) return guardarEnDisco(archivo, subcarpeta);
+  return esRutaPrivada(subcarpeta)
+    ? guardarPrivadoEnR2(archivo, subcarpeta)
+    : subirArchivo(archivo, subcarpeta);
 }
 
 /**
@@ -107,6 +129,9 @@ export async function borrarImagen(urlPublica: string): Promise<void> {
   }
 
   await borrarDelDisco(urlPublica);
+
+  const clave = urlPublica.replace(`${RUTA_PUBLICA_ARCHIVOS}/`, '');
+  if (esRutaPrivada(clave)) await borrarArchivoPrivado(clave);
 }
 
 export async function borrarImagenes(urlsPublicas: string[]): Promise<void> {

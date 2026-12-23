@@ -4,7 +4,9 @@ vi.mock('../../../src/shared/r2', () => ({
   r2Habilitado: vi.fn(),
   esUrlDeR2: vi.fn(),
   subirArchivo: vi.fn(),
+  subirArchivoPrivado: vi.fn(),
   borrarArchivo: vi.fn(),
+  borrarArchivoPrivado: vi.fn(),
 }));
 
 vi.mock('node:fs/promises', () => ({
@@ -26,7 +28,7 @@ import {
 const FOTO = { buffer: Buffer.from('foto'), mimetype: 'image/jpeg' };
 const VIDEO = { buffer: Buffer.from('video'), mimetype: 'video/mp4' };
 
-const URL_R2 = 'https://cdn.pethood.test/chats/abc.mp4';
+const URL_R2 = 'https://cdn.pethood.test/mascotas/abc.mp4';
 const URL_DISCO = `${RUTA_PUBLICA_ARCHIVOS}/chats/abc.jpg`;
 
 beforeEach(() => {
@@ -39,12 +41,28 @@ describe('guardarImagen — a dónde va el archivo', () => {
     vi.mocked(r2.r2Habilitado).mockReturnValue(true);
     vi.mocked(r2.subirArchivo).mockResolvedValue(URL_R2);
 
-    const url = await guardarImagen(VIDEO, 'chats');
+    const url = await guardarImagen(VIDEO, 'mascotas');
 
-    expect(r2.subirArchivo).toHaveBeenCalledWith(VIDEO, 'chats');
+    expect(r2.subirArchivo).toHaveBeenCalledWith(VIDEO, 'mascotas');
+    expect(r2.subirArchivoPrivado).not.toHaveBeenCalled();
     expect(writeFile).not.toHaveBeenCalled();
     expect(url).toBe(URL_R2);
   });
+
+  it.each(['chats', 'historias-clinicas', 'seguimientos', 'documentos-identidad'])(
+    'con R2 habilitado, lo de %s va al bucket privado y conserva la ruta que se firma',
+    async (carpeta) => {
+      vi.mocked(r2.r2Habilitado).mockReturnValue(true);
+
+      const url = await guardarImagen(FOTO, carpeta);
+
+      expect(url).toMatch(new RegExp(`^${RUTA_PUBLICA_ARCHIVOS}/${carpeta}/.+\\.jpg$`));
+      const clave = url.replace(`${RUTA_PUBLICA_ARCHIVOS}/`, '');
+      expect(r2.subirArchivoPrivado).toHaveBeenCalledWith(FOTO, clave);
+      expect(r2.subirArchivo).not.toHaveBeenCalled();
+      expect(writeFile).not.toHaveBeenCalled();
+    },
+  );
 
   it('con R2 deshabilitado escribe en disco y devuelve una ruta relativa', async () => {
     vi.mocked(r2.r2Habilitado).mockReturnValue(false);
@@ -72,14 +90,14 @@ describe('guardarImagenes — conserva el orden', () => {
   it('devuelve las URLs en el orden en que llegaron los archivos', async () => {
     vi.mocked(r2.r2Habilitado).mockReturnValue(true);
     vi.mocked(r2.subirArchivo)
-      .mockResolvedValueOnce('https://cdn.pethood.test/chats/1.jpg')
-      .mockResolvedValueOnce('https://cdn.pethood.test/chats/2.jpg')
-      .mockResolvedValueOnce('https://cdn.pethood.test/chats/3.jpg');
+      .mockResolvedValueOnce('https://cdn.pethood.test/mascotas/1.jpg')
+      .mockResolvedValueOnce('https://cdn.pethood.test/mascotas/2.jpg')
+      .mockResolvedValueOnce('https://cdn.pethood.test/mascotas/3.jpg');
 
-    await expect(guardarImagenes([FOTO, FOTO, FOTO], 'chats')).resolves.toEqual([
-      'https://cdn.pethood.test/chats/1.jpg',
-      'https://cdn.pethood.test/chats/2.jpg',
-      'https://cdn.pethood.test/chats/3.jpg',
+    await expect(guardarImagenes([FOTO, FOTO, FOTO], 'mascotas')).resolves.toEqual([
+      'https://cdn.pethood.test/mascotas/1.jpg',
+      'https://cdn.pethood.test/mascotas/2.jpg',
+      'https://cdn.pethood.test/mascotas/3.jpg',
     ]);
   });
 
@@ -111,6 +129,20 @@ describe('borrarImagen — decide por la URL, no por el flag', () => {
 
     expect(unlink).toHaveBeenCalledTimes(1);
     expect(r2.borrarArchivo).not.toHaveBeenCalled();
+  });
+
+  it('lo privado se borra de los dos lados: la ruta no dice dónde está', async () => {
+    await borrarImagen(URL_DISCO);
+
+    expect(unlink).toHaveBeenCalledTimes(1);
+    expect(r2.borrarArchivoPrivado).toHaveBeenCalledWith('chats/abc.jpg');
+  });
+
+  it('lo público guardado en disco no toca el bucket privado', async () => {
+    await borrarImagen(`${RUTA_PUBLICA_ARCHIVOS}/mascotas/abc.jpg`);
+
+    expect(unlink).toHaveBeenCalledTimes(1);
+    expect(r2.borrarArchivoPrivado).not.toHaveBeenCalled();
   });
 
   it('no sale del directorio de uploads', async () => {

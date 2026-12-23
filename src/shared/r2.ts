@@ -1,5 +1,11 @@
 import { randomUUID } from 'node:crypto';
-import { DeleteObjectCommand, PutObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from '@aws-sdk/client-s3';
+import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
 import { env } from '../config/env';
 import { AppError } from '../middlewares/errorHandler';
 import { extensionPara } from './extensiones';
@@ -14,6 +20,7 @@ export interface ConfigR2 {
   accessKeyId: string;
   secretAccessKey: string;
   bucket: string;
+  bucketPrivado: string;
   publicBaseUrl: string;
 }
 
@@ -28,19 +35,30 @@ export function configR2Desde(valores: {
   R2_ACCESS_KEY_ID?: string;
   R2_SECRET_ACCESS_KEY?: string;
   R2_BUCKET_NAME?: string;
+  R2_PRIVATE_BUCKET_NAME?: string;
   R2_PUBLIC_BASE_URL?: string;
 }): ConfigR2 | undefined {
   const accountId = valores.R2_ACCOUNT_ID?.trim();
   const accessKeyId = valores.R2_ACCESS_KEY_ID?.trim();
   const secretAccessKey = valores.R2_SECRET_ACCESS_KEY?.trim();
   const bucket = valores.R2_BUCKET_NAME?.trim();
+  const bucketPrivado = valores.R2_PRIVATE_BUCKET_NAME?.trim();
   const publicBaseUrl = valores.R2_PUBLIC_BASE_URL?.trim().replace(/\/$/, '');
 
-  if (!accountId || !accessKeyId || !secretAccessKey || !bucket || !publicBaseUrl) {
+  if (
+    !accountId ||
+    !accessKeyId ||
+    !secretAccessKey ||
+    !bucket ||
+    !bucketPrivado ||
+    !publicBaseUrl
+  ) {
     return undefined;
   }
+  // En el bucket público, cualquiera con el link abre el archivo: un DNI no puede caer ahí.
+  if (bucket === bucketPrivado) return undefined;
 
-  return { accountId, accessKeyId, secretAccessKey, bucket, publicBaseUrl };
+  return { accountId, accessKeyId, secretAccessKey, bucket, bucketPrivado, publicBaseUrl };
 }
 
 function exigirConfigR2(): ConfigR2 {
@@ -131,4 +149,46 @@ export async function borrarArchivo(urlPublica: string): Promise<void> {
   } catch {
     // Queda un objeto huérfano en el bucket. Es preferible a tapar el error de arriba.
   }
+}
+
+/** Sube un archivo al bucket privado, que no tiene URL pública. */
+export async function subirArchivoPrivado(archivo: ArchivoSubida, clave: string): Promise<void> {
+  const config = exigirConfigR2();
+
+  await clienteR2(config).send(
+    new PutObjectCommand({
+      Bucket: config.bucketPrivado,
+      Key: clave,
+      Body: archivo.buffer,
+      ContentType: archivo.mimetype,
+      CacheControl: 'private, max-age=21600',
+    }),
+  );
+}
+
+/** Borra del bucket privado. Como `borrarArchivo`, **no lanza**. */
+export async function borrarArchivoPrivado(clave: string): Promise<void> {
+  const config = configR2Desde(env);
+  if (!config) return;
+
+  try {
+    await clienteR2(config).send(
+      new DeleteObjectCommand({ Bucket: config.bucketPrivado, Key: clave }),
+    );
+  } catch {
+    // Queda un objeto huérfano, que sin firma nadie puede abrir.
+  }
+}
+
+const VIGENCIA_ENLACE_S = 60 * 60;
+
+/** Enlace de Cloudflare para leer un archivo privado. Vence a la hora, o antes si se pide. */
+export function enlaceTemporalR2(clave: string, segundos = VIGENCIA_ENLACE_S): Promise<string> {
+  const config = exigirConfigR2();
+
+  return getSignedUrl(
+    clienteR2(config),
+    new GetObjectCommand({ Bucket: config.bucketPrivado, Key: clave }),
+    { expiresIn: Math.max(1, Math.min(VIGENCIA_ENLACE_S, Math.floor(segundos))) },
+  );
 }

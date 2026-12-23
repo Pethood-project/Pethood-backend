@@ -5,8 +5,10 @@ import { apiRouter } from './routes';
 import { errorHandler } from './middlewares/errorHandler';
 import { env } from './config/env';
 import { opcionesCors } from './shared/origenes';
+import { esRutaPrivada } from './shared/archivosPrivados';
+import { enlaceTemporalR2, r2Habilitado } from './shared/r2';
 import { DIRECTORIO_UPLOADS, RUTA_PUBLICA_ARCHIVOS } from './shared/storage';
-import { esRutaPrivada, normalizarRutaArchivo, verificarFirma } from './shared/urlFirmada';
+import { normalizarRutaArchivo, verificarFirma } from './shared/urlFirmada';
 
 export const app = express();
 
@@ -46,6 +48,20 @@ app.use(RUTA_PUBLICA_ARCHIVOS, (req, res, next) => {
 });
 
 app.use(RUTA_PUBLICA_ARCHIVOS, express.static(DIRECTORIO_UPLOADS));
+
+// Lo privado que no está en el disco está en el bucket privado. A este punto la firma ya se
+// verificó: se manda a un enlace de Cloudflare que no dura más que ella.
+app.use(RUTA_PUBLICA_ARCHIVOS, async (req, res, next) => {
+  const ruta = normalizarRutaArchivo(req.path);
+  if (!r2Habilitado() || ruta === null || !esRutaPrivada(ruta)) {
+    next();
+    return;
+  }
+
+  const segundos = (Number(req.query.exp) - Date.now()) / 1000;
+  const enlace = await enlaceTemporalR2(ruta.replace(/^\/+/, ''), segundos);
+  res.set('Cache-Control', 'no-store').redirect(enlace);
+});
 
 app.use('/api/v1', apiRouter);
 

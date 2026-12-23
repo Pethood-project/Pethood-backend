@@ -1,9 +1,10 @@
 /** CORS y cabeceras de protección de la app real (sin base: ninguna ruta de acá la consulta). */
 import type { Server } from 'node:http';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { app } from '../../../src/app';
 import { env } from '../../../src/config/env';
 import { origenPermitido } from '../../../src/shared/origenes';
+import { firmarUrlArchivo } from '../../../src/shared/urlFirmada';
 
 let server: Server;
 let baseUrl: string;
@@ -55,6 +56,58 @@ describe('CORS', () => {
     env.NODE_ENV = 'development';
     expect(origenPermitido('http://localhost:8081')).toBe(true);
     expect(origenPermitido('http://localhost.malicioso.test')).toBe(false);
+  });
+});
+
+describe('archivos privados con R2', () => {
+  const original = { ...env };
+  const ruta = '/api/v1/archivos/chats/no-esta-en-disco.jpg';
+
+  beforeEach(() => {
+    Object.assign(env, {
+      R2_ENABLED: true,
+      R2_ACCOUNT_ID: 'acc',
+      R2_ACCESS_KEY_ID: 'key',
+      R2_SECRET_ACCESS_KEY: 'secret',
+      R2_BUCKET_NAME: 'pethood',
+      R2_PRIVATE_BUCKET_NAME: 'pethood-privado',
+      R2_PUBLIC_BASE_URL: 'https://cdn.pethood.test',
+    });
+  });
+
+  afterEach(() => {
+    Object.assign(env, original);
+  });
+
+  it('con la firma redirige a un enlace que vence', async () => {
+    const res = await fetch(`${baseUrl}${firmarUrlArchivo(ruta)}`, { redirect: 'manual' });
+
+    expect(res.status).toBe(302);
+    const enlace = new URL(res.headers.get('location') ?? '');
+    expect(enlace.pathname).toMatch(/chats\/no-esta-en-disco\.jpg$/);
+    expect(enlace.searchParams.get('X-Amz-Signature')).toBeTruthy();
+  });
+
+  it('el de un DNI no dura más que la firma', async () => {
+    const dni = firmarUrlArchivo('/api/v1/archivos/documentos-identidad/x.jpg');
+    const res = await fetch(`${baseUrl}${dni}`, { redirect: 'manual' });
+
+    const enlace = new URL(res.headers.get('location') ?? '');
+    expect(Number(enlace.searchParams.get('X-Amz-Expires'))).toBeLessThanOrEqual(600);
+  });
+
+  it('sin la firma no se entrega ningún enlace', async () => {
+    const res = await fetch(`${baseUrl}${ruta}`, { redirect: 'manual' });
+
+    expect(res.status).toBe(403);
+    expect(res.headers.get('location')).toBeNull();
+  });
+
+  it('con R2 apagado, un archivo que no está da 404', async () => {
+    env.R2_ENABLED = false;
+    const res = await fetch(`${baseUrl}${firmarUrlArchivo(ruta)}`, { redirect: 'manual' });
+
+    expect(res.status).toBe(404);
   });
 });
 

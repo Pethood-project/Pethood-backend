@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { esRutaPrivada } from '../../../src/shared/archivosPrivados';
 import {
-  esRutaPrivada,
   firmarUrlArchivo,
   firmarUrlsArchivo,
   normalizarRutaArchivo,

@@ -38,21 +38,8 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import { posix } from 'node:path';
 
 import { env } from '../config/env';
+import { esRutaPrivada } from './archivosPrivados';
 import { RUTA_PUBLICA_ARCHIVOS } from './storage';
-
-/**
- * Las subcarpetas cuyo contenido NO es público. Coinciden con las `SUBCARPETA_*` de cada
- * módulo: `chats`, historia clínica, seguimiento y documentos de identidad.
- *
- * Lo que queda afuera es público a propósito: `mascotas` y `publicaciones` se muestran en el
- * feed de adopción, y `perfiles` es el avatar que ve cualquiera con quien hables.
- */
-const NAMESPACES_PRIVADOS = new Set([
-  'chats',
-  'historias-clinicas',
-  'seguimientos',
-  'documentos-identidad',
-]);
 
 /** Cuánto dura una firma, y cada cuánto cambia. */
 const VENTANA_MS = 6 * 60 * 60 * 1000;
@@ -86,12 +73,6 @@ function calcularFirma(rutaRelativa: string, exp: number): string {
     .slice(0, LARGO_FIRMA);
 }
 
-/** `true` si esa ruta cae en una subcarpeta privada. Espera la ruta SIN el prefijo público. */
-export function esRutaPrivada(rutaRelativa: string): boolean {
-  const primerTramo = rutaRelativa.replace(/^\/+/, '').split('/')[0]?.toLowerCase();
-  return primerTramo !== undefined && NAMESPACES_PRIVADOS.has(primerTramo);
-}
-
 /**
  * Ruta decodificada y **ya normalizada**, o `null` si el request trae segmentos `.`/`..`, `//`
  * o un escape inválido.
@@ -116,10 +97,9 @@ export function normalizarRutaArchivo(rutaCruda: string): string | null {
  * Le agrega la firma a una URL de archivo privado. Devuelve cualquier otra cosa sin tocar:
  *
  * - `null` sigue siendo `null` (el registro no tenía archivo).
- * - Una URL **absoluta** pasa de largo: es de R2, que sirve Cloudflare y no pasa por este
- *   servidor. ⚠️ Mientras R2 esté apagado no es un problema, pero **activarlo vuelve a dejar
- *   públicos los archivos privados** hasta que se firmen con `getSignedUrl` del SDK de S3.
- *   Ver `docs/DEUDA_TECNICA.md`.
+ * - Una URL **absoluta** pasa de largo: es del bucket público de R2. Lo privado nunca tiene URL
+ *   absoluta, tampoco con R2: conserva la ruta relativa que se firma acá, y `app.ts` la cambia
+ *   por un enlace temporal del bucket privado.
  * - Una ruta de una subcarpeta pública (mascotas, publicaciones, perfiles) tampoco se firma.
  */
 export function firmarUrlArchivo(url: string | null | undefined): string | null {

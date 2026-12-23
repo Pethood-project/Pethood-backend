@@ -51,6 +51,8 @@ const envSchema = z.object({
   R2_ACCESS_KEY_ID: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
   R2_SECRET_ACCESS_KEY: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
   R2_BUCKET_NAME: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
+  // Bucket sin acceso público: adjuntos de chat, historia clínica, seguimiento, DNI y selfie.
+  R2_PRIVATE_BUCKET_NAME: z.preprocess(emptyToUndefined, z.string().min(1).optional()),
   R2_PUBLIC_BASE_URL: z.preprocess(emptyToUndefined, z.string().url().optional()),
 
   // Cola de notificaciones (spec 004): Redis para BullMQ. En dev apunta al `redis` de
