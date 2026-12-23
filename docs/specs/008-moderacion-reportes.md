@@ -46,6 +46,7 @@ Permitir que cualquier usuario reporte una publicación, una persona, un refugio
 | GET | `/api/v1/admin/reportes` | ADMIN | Lista con filtros (offset) |
 | GET | `/api/v1/admin/reportes/:id` | ADMIN | Detalle con el objeto reportado |
 | PATCH | `/api/v1/admin/reportes/:id/resolver` | ADMIN | Marca resuelto con respuesta |
+| PATCH | `/api/v1/admin/reportes/:id/ocultar-mensaje` | ADMIN | Oculta el mensaje de un reporte de tipo `MENSAJE`, con `motivo` |
 | PATCH | `/api/v1/admin/animales-perdidos/:id/baja` | ADMIN | Baja lógica de un aviso reportado, con `motivo` |
 
 **POST — body:**
@@ -94,6 +95,8 @@ Aclaraciones: la `vista` de una persona incluye email y teléfono porque la ve s
 
 **PATCH `/admin/animales-perdidos/:id/baja`:** body `{ motivo }` (como el resto de las bajas admin). Responde `204`. Da de baja el aviso y le crea una `Notificacion` (`tipo: 'MODERACION'`) a quien lo publicó con el motivo. Errores: `NO_ENCONTRADO` (404), `AVISO_DE_BAJA` (409). Escribe `BAJA_MODERACION` en `LogAuditoria`.
 
+**PATCH `/admin/reportes/:id/ocultar-mensaje`:** body `{ motivo }`; `:id` es el del **reporte**, porque a un mensaje solo se llega por uno. Da de baja el mensaje a nombre del admin: los dos lados ven «Un moderador eliminó este mensaje» (`eliminadoPorModeracion`), en vivo. Avisa al autor con el motivo (`MODERACION_BAJA`), escribe `OCULTAR_MENSAJE` en `LogAuditoria` y **no** resuelve el reporte. Devuelve el detalle. Errores: `REPORTE_SIN_MENSAJE` (409), `MENSAJE_YA_ELIMINADO` (409).
+
 **PATCH `/admin/reportes/:id/resolver`:** body `{ "respuesta": "..." }`. Devuelve el detalle. Error `REPORTE_YA_RESUELTO` (409).
 
 **Notificación:** al resolver, se crea una `Notificacion` (`tipo: 'REPORTE_RESUELTO'`) para el reportante (`usuario_alta` del reporte): «Un administrador resolvió tu reporte. Respuesta: <respuesta>». Mismo patrón que la baja de publicaciones (`crearNotificacion` en el repository). No hay endpoint para leerlas todavía (deuda #27).
@@ -133,6 +136,7 @@ Fuera de esta spec de backend. Web-admin: tabla de reportes pendientes (HU-3.6) 
 - [ ] El listado y el detalle traen `imagenUrl`, `reportesPendientes` y `reportesTotales` del objeto.
 - [ ] El detalle de un reporte de persona, reseña, aviso o campaña trae `objeto.vista`.
 - [ ] El admin puede dar de baja un aviso reportado y su dueño recibe el motivo.
+- [ ] El admin puede ocultar un mensaje reportado: deja de leerse para los dos y su autor recibe el motivo.
 
 ## 8. Casos borde y errores
 

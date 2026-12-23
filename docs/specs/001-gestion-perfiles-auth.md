@@ -20,7 +20,10 @@ Usuario, Rol, Usuario_Rol, Bio_Usuario, Refugio, Refugio_Miembro (ver MODELO_DAT
 
 | Método | Ruta | Auth | Descripción |
 |---|---|---|---|
-| POST | /api/v1/auth/registro | público | Crea usuario (JSON o multipart con foto opcional `imagen`; si `R2_ENABLED=true` sube a R2 y guarda solo la URL) |
+| POST | /api/v1/auth/registro | público | Crea usuario (JSON o multipart con foto opcional `imagen`; si `R2_ENABLED=true` sube a R2 y guarda solo la URL) y manda un código al email. **No abre sesión**: → 201 `{ mensaje, email }` |
+| POST | /api/v1/auth/registro-refugio | público | Lo mismo para un refugio nuevo |
+| POST | /api/v1/auth/confirmar-email | público | `{ email, codigo }` → confirma el email y abre la sesión (`{ usuario, token }`) |
+| POST | /api/v1/auth/reenviar-codigo | público | `{ email }` → manda otro código. No revela si el email existe |
 | POST | /api/v1/auth/login | público | Devuelve JWT + datos básicos del usuario |
 | POST | /api/v1/auth/logout | JWT | Cierra la sesión de ese dispositivo (client-side: las demás siguen, HU-1.2) |
 | POST | /api/v1/auth/google | público | Login/registro con ID token de Google (mobile) |
@@ -29,7 +32,9 @@ Usuario, Rol, Usuario_Rol, Bio_Usuario, Refugio, Refugio_Miembro (ver MODELO_DAT
 | POST | /api/v1/auth/recuperar | público | Envía un código de 6 dígitos para resetear. No revela si el email existe. Solo lo devuelve en la respuesta con `DEVOLVER_CODIGO_RECUPERACION=true` fuera de producción. |
 | POST | /api/v1/auth/resetear | público | Cambia la contraseña con email + código válido |
 | GET | /api/v1/usuarios/me | JWT | Perfil propio (datos, foto, barrio/ciudad, conteos de mascotas/favoritos y valoración) |
-| PATCH | /api/v1/usuarios/me | JWT | Edita nombre, apellido, email, teléfono, ubicación y foto (`multipart` campo `imagen`) |
+| PATCH | /api/v1/usuarios/me | JWT | Edita nombre, apellido, teléfono, ubicación y foto (`multipart` campo `imagen`). Con otro email → `409 EMAIL_REQUIERE_CODIGO` |
+| POST | /api/v1/usuarios/me/email | JWT | `{ emailNuevo, passwordActual? }` → manda un código al correo nuevo. Pide la contraseña si la cuenta tiene una |
+| POST | /api/v1/usuarios/me/email/confirmar | JWT | `{ emailNuevo, codigo }` → cambia el correo, corta las demás sesiones y avisa al anterior. → 200 `{ token }` |
 | PATCH | /api/v1/usuarios/me/password | JWT | Cambia contraseña (exige la actual si la cuenta ya tiene una). Corta las demás sesiones → 200 `{ token }` nuevo para el dispositivo que la cambió |
 
 Ejemplo registro:
@@ -38,7 +43,11 @@ Ejemplo registro:
 POST /api/v1/auth/registro
 { "nombre": "Ana", "apellido": "Pérez", "email": "ana@mail.com",
   "password": "********", "telefono": "+54 261 ...", "rol": "ADOPTANTE" }
-→ 201 { "usuario": { "id": 1, "email": "...", "roles": ["ADOPTANTE"] }, "token": "..." }
+→ 201 { "mensaje": "...", "email": "ana@mail.com" }
+
+POST /api/v1/auth/confirmar-email
+{ "email": "ana@mail.com", "codigo": "123456" }
+→ 200 { "usuario": { "id": 1, "email": "...", "roles": ["ADOPTANTE"] }, "token": "..." }
 ```
 
 Ejemplo login Google (mobile, ID token):
@@ -49,7 +58,7 @@ POST /api/v1/auth/google
 → 200 { "usuario": { "id": 1, "email": "...", "roles": ["ADOPTANTE"] }, "token": "..." }
 ```
 
-Errores: `400 VALIDACION`, `409 EMAIL_DUPLICADO`, `401 CREDENCIALES_INVALIDAS`, `429 DEMASIADOS_INTENTOS`, `503 GOOGLE_NO_CONFIGURADO`.
+Errores: `400 VALIDACION`, `409 EMAIL_DUPLICADO`, `401 CREDENCIALES_INVALIDAS`, `403 EMAIL_SIN_CONFIRMAR` (la contraseña es correcta: mandar a la pantalla del código), `400 CONTRASENA_INCORRECTA` (al cambiar el correo), `429 DEMASIADOS_INTENTOS`, `503 GOOGLE_NO_CONFIGURADO`.
 
 ## 5. Pantallas
 
@@ -62,7 +71,7 @@ Errores: `400 VALIDACION`, `409 EMAIL_DUPLICADO`, `401 CREDENCIALES_INVALIDAS`, 
 
 1. Email único (backend, índice único + error 409).
 2. Contraseña hasheada con bcrypt (costo ≥ 10); nunca viaja ni se loguea en texto plano.
-3. Usuario nuevo nace `PEND_VERIFICACION`; pasa a `ACTIVO` al verificar email (si el email no se implementa en sprint 1, nace ACTIVO y se documenta la deuda).
+3. **Email confirmado para entrar:** la cuenta nace con `usuario_email_confirmado = false` y no puede entrar hasta poner el código de 6 dígitos que le llega por mail. Recuperar la contraseña o entrar con Google también lo confirma, porque prueban lo mismo. Si se vincula Google a una cuenta sin confirmar, su contraseña se anula: pudo ponerla otra persona.
 4. Refugio nuevo nace `PEND_VERIFICACION` hasta aprobación del admin (spec 008); mientras tanto puede completar su perfil pero no publicar.
 5. JWT expira (ej. 7 días); rutas privadas exigen token válido; rutas de refugio exigen rol MIEMBRO_REFUGIO.
 6. Registro y cambios de contraseña generan entrada en LogAuditoria.
@@ -70,9 +79,13 @@ Errores: `400 VALIDACION`, `409 EMAIL_DUPLICADO`, `401 CREDENCIALES_INVALIDAS`, 
 8. **Cuenta cerrada por su dueño (HU-1.8):** registrarse con ese email da `409 EMAIL_DUPLICADO`, como con cualquier cuenta. Se recupera entrando con la contraseña o con Google, o con el código de `/auth/recuperar`; el login la reactiva.
 9. **Google prueba el email, no la identidad:** no toca `usuario_verificado`, que solo otorga un administrador (spec 002.1).
 
+10. **Límite de intentos** (`shared/rateLimit.ts`, `middlewares/limitar.ts`): 5 cada 15 minutos por email para entrar, pedir o probar códigos; 100 cada 15 minutos por conexión en todo `/auth`; 20 registros por hora por conexión; 60 mensajes de chat por minuto y 60 subidas de archivos cada 10 minutos por persona. Pasarse responde `429 DEMASIADOS_INTENTOS` con `Retry-After`. Se cuenta en Redis y, si no responde, en memoria.
+11. **Baja de la cuenta (HU-1.8):** se retiran mascotas, publicaciones, avisos de mascotas perdidas, favoritos y los teléfonos que recibían notificaciones. Los chats quedan para la otra persona, como «cuenta dada de baja». DNI y selfie se conservan (deuda #41).
+
 ## 7. Criterios de aceptación
 
-- [ ] Puedo registrarme como adoptante y quedo logueado (token recibido).
+- [ ] Puedo registrarme como adoptante y, con el código que me llega por mail, quedo logueado.
+- [ ] Sin confirmar el email no puedo entrar, y puedo pedir otro código.
 - [ ] Puedo registrarme como refugio y se crea el refugio en PEND_VERIFICACION.
 - [ ] No puedo registrarme con un email ya usado (mensaje claro).
 - [ ] Login con credenciales inválidas devuelve error genérico sin distinguir email/contraseña.
@@ -91,3 +104,4 @@ Token expirado (401 + redirección a login) · doble submit de registro (idempot
 - 2026-08-17: se agrega OAuth 2.0 con Google. El registro mobile envía `nombre`, `apellido`, `email`, `password`, `fechaNacimiento` y `telefono` (DNI opcional). `usuario_dni` y `usuario_contraseña` pasan a ser nullable para cuentas Google. El JWT incluye `usuarioId`, `id` (alias), `email` y `roles` en códigos de API (`ADOPTANTE` / `MIEMBRO_REFUGIO` / `ADMIN`).
 - 2026-08-18: HU-1.3 a HU-1.6. `GET/PATCH /usuarios/me` cubren visualizar/editar/completar perfil (foto + barrio/ciudad). La foto se persiste en R2 si está habilitado, o en disco local. `POST /auth/recuperar` genera un código de 6 dígitos (en development/test viaja en la respuesta porque no hay SMTP). `POST /auth/resetear` lo consume. `PATCH /usuarios/me/password` actualiza la contraseña estando autenticado.
 - 2026-12-23: revisión de seguridad. El registro ya no reactiva una cuenta dada de baja (permitía tomarla conociendo el email); la suspensión, la baja y el cambio de contraseña cortan las sesiones abiertas; Google deja de otorgar la verificación de identidad y de pisar la foto; el código de recuperación exige una variable explícita para viajar en la respuesta.
+- 2026-12-23: el email se confirma con un código antes de poder entrar (decisión del equipo; cierra la deuda #49). Las cuentas anteriores quedaron confirmadas. La aceptación de términos y privacidad se posterga (deuda #51).

@@ -77,6 +77,7 @@ El campo `mensaje` viene en español con voseo rioplatense y **se puede mostrar 
 | `mascota` | Sólo en los de `tipo: "MASCOTA"`. Ver «Tarjetas que manda una persona» |
 | `ubicacion` | Sólo en los de `tipo: "UBICACION_REFUGIO"`. Ver «Tarjetas que manda una persona» |
 | `eliminado` | Su autor lo eliminó. Sigue en el historial pero **viaja vacío**: `contenido: ""`, sin adjuntos y con `respondeA: null`. Ver «Responder y eliminar» |
+| `eliminadoPorModeracion` | Con `eliminado: true`: no fue su autor, lo ocultó un administrador (spec 008) → «Un moderador eliminó este mensaje» |
 | `respondeA` | El mensaje al que responde, resumido para la cita, o `null`. Ver «Responder y eliminar» |
 | `fechaAlta` | ISO 8601 crudo |
 
@@ -258,7 +259,9 @@ Con esto **la pantalla se pinta sola**, sin depender de lo que le haya pasado el
 
 | Campo | Qué es |
 |---|---|
-| `enLinea` | Snapshot de presencia al momento del pedido. **A partir de ahí lo actualiza `chat:presencia`** |
+| `enLinea` | Snapshot de presencia al momento del pedido. **A partir de ahí lo actualiza `chat:presencia`**. Con un bloqueo, siempre `false` |
+| `bloqueado` | Uno de los dos bloqueó al otro: ninguno puede escribir. Ver «Bloquear a un contacto» |
+| `bloqueadoPorMi` | El bloqueo lo puso quien pregunta (o su refugio): puede levantarlo |
 | `minutosRespuesta` | En cuántos MINUTOS suele responder el contacto en esta sala, o `null`. Alimenta el "responde en ~2 h" del header |
 | `solicitud` | La solicitud **vigente** de la sala —la última tarjeta que se dejó—, o `null` si no hay ninguna. Una conversación con un refugio acumula pedidos; acá va el más reciente. Alimenta el subtítulo "Solicitud #1042 · Max" |
 | `aviso` | El aviso de la **última** tarjeta de aviso de la sala (HU-13.2), o `null` si no hay ninguna. Misma forma que en el mensaje — ver "Mensajes de sistema: el aviso embebido". **No es excluyente con `solicitud`** |
@@ -499,6 +502,8 @@ El objeto `Mensaje` completo, **ya persistido**: cuando el cliente recibe el 201
 | 400 | `RESPUESTA_INVALIDA` | No podés responder a ese mensaje | `respondeAId` no es de esta sala, no existe o es una tarjeta de sistema |
 | 400 | `VALIDACION` | El mensaje que respondés no es válido | `respondeAId` no es un id |
 | 409 | `CONTACTO_INACTIVO` | No podés escribirle: la cuenta de este contacto fue dada de baja | El otro se dio de baja |
+| 403 | `CHAT_BLOQUEADO` | Bloqueaste a este contacto… / No podés escribir en esta conversación | Hay un bloqueo. El segundo texto es para quien fue bloqueado |
+| 429 | `DEMASIADOS_INTENTOS` | — | Más de 60 mensajes por minuto |
 | 404 | `CHAT_SIN_CONTACTO` | Esta conversación ya no tiene contraparte | Sala sin ningún otro participante activo |
 
 **Sobre el 413:** el exceso de tamaño va como **400**, no 413. El middleware de upload es compartido con HU-6.1, publicaciones e historia clínica; devolver 413 sólo acá rompería la consistencia de la API por un matiz semántico. Si algún día se cambia, se cambia para todos los módulos a la vez.
@@ -660,6 +665,22 @@ volver a escribir ni a emitir.
 - **Un mensaje eliminado ya no se puede reportar** (para quien reporta, ya no existe), pero un
   reporte anterior sigue: el admin lo ve con estado `DE_BAJA` y el contexto del reporte trae
   `fechaBaja` en cada mensaje.
+
+---
+
+## Bloquear a un contacto
+
+`POST /api/v1/chats/:chatId/bloqueo` bloquea y `DELETE` levanta el bloqueo. Sin body; los dos
+responden **204** y son idempotentes.
+
+- Mientras haya un bloqueo, **ninguno de los dos** escribe ni manda tarjetas (`403 CHAT_BLOQUEADO`).
+  Lo anterior se sigue leyendo.
+- Lo levanta solo quien lo puso. El de un refugio es de la institución: lo levanta cualquier miembro.
+  Si los dos bloquearon, hacen falta los dos.
+- Tampoco se puede reclamar un aviso de mascota perdida de esa persona (`403 CHAT_BLOQUEADO`): la
+  tarjeta le llegaría igual.
+- No toca las solicitudes en curso, que tienen su propio cierre.
+- No hay evento de socket: el otro lado se entera al escribir o al volver a abrir la sala.
 
 ---
 
@@ -892,6 +913,8 @@ que cambiar el preview aunque nadie tenga la sala abierta.
 las respuestas que lo nombraban. En el listado, volver a pedir `GET /chats` (el evento no dice si
 era el último). Al reconectar, el refetch del historial ya trae `eliminado: true`: un cliente que
 mezcla por id tiene que tomar la versión nueva de un mensaje que ya tenía si cambió `eliminado`.
+
+Si lo ocultó un administrador, el evento trae además `porModeracion: true`.
 
 ### `chat:leido` — server → sala del chat
 

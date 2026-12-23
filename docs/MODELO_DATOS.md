@@ -46,6 +46,8 @@ Estas son tablas simples de tipo catálogo, usadas como FK desde otras entidades
 
 **Campos agregados fuera del diagrama de clases (2026-09-29, geolocalización de perfil):** `usuario_provincia`, `usuario_localidad`, `usuario_calle_altura` (texto, nullable — dirección estructurada que carga el usuario), `usuario_mapa_url` (texto, nullable — URL de Google Maps generada al geocodificar), `usuario_latitud` / `usuario_longitud` (`Float`, nullable — coordenadas resultantes) y `usuario_ubicacion_verificada` (boolean — si el usuario confirmó que el link apunta a su dirección). El texto que se muestra es la concatenación «calle_altura, localidad - provincia» (`src/shared/ubicacion.ts`). Las coordenadas se guardan aparte de la URL para calcular la distancia al refugio con Haversine (`distanciaKm`, `src/shared/geo.ts`) sin parsear el link. La geocodificación la hace `src/shared/geocoding.ts` con `node-geocoder` (proveedor `openstreetmap` por defecto o `google`, ver `GEOCODER_PROVIDER`/`GEOCODER_API_KEY`).
 
+**Email confirmado (2026-12-23):** `usuario_email_confirmado` (`Boolean`, por defecto `false`). Sin confirmar no se entra (spec 001). Las cuentas anteriores quedaron en `true`.
+
 > **Campo eliminado (2026-09-29):** `usuario_ubicacion` (barrio/ciudad, GUI-15). Lo reemplaza la dirección estructurada de arriba.
 
 Relaciones: 1 Usuario → N Mascota, N Publicacion, N Solicitud, N Favorito, N Notificacion, N Hogar, N Reseña (como autor), N Donacion, N Campaña, N Usuario_Chat, N Mensaje, N Rol_Usuario, N Animal_Perdido (como reportante).
@@ -107,6 +109,8 @@ Ver catálogos arriba.
 | --- | --- | --- |
 | `publicacion_ubicacion_latitud` | `Decimal(9,6)` nullable | Coordenada capturada con el GPS al publicar. Habilita el filtro por cercanía del feed. |
 | `publicacion_ubicacion_longitud` | `Decimal(9,6)` nullable | Ídem. |
+
+Se guardan **aproximadas**, con dos decimales (~1 km): salen del teléfono de quien publica, que puede ser su casa. La ficha informa un tope («a menos de 5 km», `distanciaAproximada: true`) y no la distancia exacta. Las guardadas antes del 2026-12-23 siguen exactas en la base, pero se redondean al usarlas.
 
 Ambos son nullable: las publicaciones anteriores no las tienen. Cuando faltan, la publicación se sigue pudiendo ubicar por `publicacion_ubicacion` (texto libre), pero no entra en el filtro por distancia. Se agregaron fuera del diagrama de clases; pendiente reflejarlos. La decisión de solicitar GPS (contra el criterio original de "no GPS") es del equipo — ver `DEUDA_TECNICA.md`.
 
@@ -238,6 +242,10 @@ Tabla intermedia N:N entre Usuario y Chat (participantes de una sala). `chat_id 
 
 **Las dos marcas de tiempo son el estado de lectura y entrega de la sala, por participante.** Un mensaje ajeno cuenta como no leído si su `mensaje_fecha_alta` es posterior a `usuario_chat_ultima_lectura`; `ultima_entrega` es el mismo hecho un paso antes (le llegó al dispositivo, no lo abrió). Van acá y no en `Mensaje` porque `mensaje_leido` es un booleano **sin dueño**: con tres o más personas en la sala, el primero que abre le baja el contador al resto. Además es una escritura por sala en lugar de un UPDATE masivo sobre `mensaje`.
 
+### Chat_Bloqueo
+
+`chat_bloqueo_id PK`, FK `chat_id NOT NULL`, `chat_bloqueo_por_refugio` (`Boolean`) + alta y baja. Un lado de la sala bloqueó al otro; levantarlo es su baja lógica. El de un refugio es de la institución y lo levanta cualquier miembro; el de una persona, solo quien lo puso (`usuario_alta`). Dos índices únicos parciales garantizan uno vigente por lado.
+
 ### Mensaje
 
 `mensaje_id PK`, `mensaje_contenido`, `mensaje_leido`, `mensaje_imagen_url`, `mensaje_imagenes` (TEXT[]), `mensaje_tipo` (enum `tipo_mensaje`: `TEXTO` | `SOLICITUD` | `SOLICITUD_ESTADO` | `ANIMAL_PERDIDO` | `MASCOTA` | `UBICACION_REFUGIO`), FK `chat_id FK NOT NULL`, FK `usuario_id FK NOT NULL` (emisor), FK `solicitud_id` (nullable), FK `animal_perdido_id` (nullable), FK `mascota_id` (nullable), FK `mensaje_respondido_id` (nullable, autorreferencia a `mensaje`), `mensaje_usuario_baja` y `mensaje_fecha_baja` (nullable).
@@ -251,6 +259,8 @@ Tabla intermedia N:N entre Usuario y Chat (participantes de una sala). `chat_id 
 - **`mensaje_tipo = SOLICITUD_ESTADO`** (2026-10-23) lo emite SISTEMA cuando una solicitud pasa a revisada, aceptada o no aceptada: es una línea de aviso, no una tarjeta, y el texto va en `mensaje_contenido` ("La solicitud fue aceptada"). Lleva `solicitud_id` y no manda push: el cambio de estado ya tiene el suyo.
 - **`mensaje_tipo = MASCOTA`** y **`UBICACION_REFUGIO`** (2026-10-12) son tarjetas que manda **una persona** de la sala, no SISTEMA: van de su lado y su autor las puede eliminar. `MASCOTA` lleva `mascota_id` (como persona, una mascota que quien la manda tiene en favoritos y que es de la contraparte; como refugio, una mascota publicada del propio refugio); `UBICACION_REFUGIO` no lleva columna propia: es la del refugio de la sala (`chat.refugio_id`), sacada del perfil del refugio. Como las de sistema, sus datos se resuelven en cada pedido y su `mensaje_contenido` va vacío.
 - **`mensaje_respondido_id`** es el mensaje que éste cita (deslizar para responder). Siempre de la misma sala y de tipo `TEXTO`: lo valida el service, la base no lo puede expresar.
+
+**Ocultado por un administrador (2026-12-23):** es la misma baja, con `mensaje_usuario_baja` distinto del emisor (spec 008).
 
 **Nota de auditoría — excepción (cambiada el 2026-10-12):** el mensaje tiene **alta y baja lógica, sin modificación**. Hasta esa fecha era "solo alta", siguiendo la nota del documento de requisitos ("El mensaje solo va a tener alta, y el chat va a tener alta y baja"); el equipo decidió que el autor pueda **eliminar un mensaje propio**, para los dos participantes y sin límite de tiempo. La baja es lógica como en el resto del modelo: la fila y sus adjuntos se conservan —moderación los sigue viendo si alguien lo había reportado— y a la sala la API le manda sólo el aviso "Se eliminó este mensaje", sin contenido ni adjuntos. Sólo el autor da de baja (`mensaje_usuario_baja` es siempre él) y nunca un mensaje de sistema. Contrato en `api-chat-sala.md`.
 

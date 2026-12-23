@@ -89,3 +89,6 @@ refugio). Sin coordenadas, `distanciaKm` es `null`.
 - 2026-09-28: se agregó `refugio_mapa_url` y el filtro por radio pasa a tomar también las
   coordenadas extraídas de ese link; se quitó el input de Localidad de texto libre. La
   contradicción con el "no GPS" del anteproyecto sigue anotada en `DEUDA_TECNICA.md`.
+- 2026-12-23: la ubicación tomada del teléfono de quien publica se guarda y se usa aproximada (~1 km) y
+  la ficha muestra un rango («a menos de 5 km»): con la distancia exacta desde tres puntos se deducía
+  la dirección de una persona. Contra la dirección pública de un refugio sigue siendo exacta.

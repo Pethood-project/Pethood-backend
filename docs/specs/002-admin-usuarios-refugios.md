@@ -93,11 +93,12 @@ Contrato visual completo en API.ADMIN.md. El backend valida todo; el frontend so
 5. **Nunca cero administradores**: quitar rol ADMIN solo si queda otro usuario activo con ese rol.
 6. `motivo` obligatorio en suspender y baja (1-500 chars, `textoSchema`); se persiste en `LogAuditoria` (append-only) junto con id del admin — `Usuario` no tiene columna de motivo y no se agregan campos solo para esto.
 7. Auditoría estándar: toda mutación setea `usuarioModificacion`/`fechaModificacion` (o `usuarioBaja`/`fechaBaja`); operaciones críticas además escriben `LogAuditoria` (regla transversal #1).
-8. **JWT stateless**: suspender/baja no invalida tokens emitidos (regla transversal #3) — el bloqueo hace efecto en el próximo login/refresh (`auth.service.ts:58-66` ya rechaza `Suspendido` e `Inactivo`). Documentado, no es bug.
+8. **Efecto inmediato**: suspender y dar de baja cortan las sesiones abiertas y el chat (spec 001, regla 7).
 9. **Transiciones de refugio**: `Pendiente_Verificacion` --verificar--> `Activo` (setea `verificado=true`); `Activo` --suspender--> `Suspendido` --reactivar--> `Activo`; baja lógica desde cualquier estado → `fechaBaja` + estado `Inactivo`.
 10. Alta de refugio (POST): siempre nace `Pendiente_Verificacion`/`verificado=false` — un solo camino hacia `Activo` (pasar por HU-2.2), sin atajos.
-11. Suspensión de refugio **no bloquea acá** la publicación de sus miembros — ese enforcement vive en los servicios de Mascotas/Publicaciones/Campañas cuando se construyan (deben consultar estado del refugio). Esta spec deja la nota, no implementa módulos ajenos.
+11. **Lo suspendido no se ve**: mientras una persona o un refugio está suspendido o de baja, sus publicaciones, campañas, avisos y perfil no aparecen para los demás y no recibe donaciones ni solicitudes. No se modifica ninguna fila: al reactivarlo vuelve todo solo.
 12. Paginación: `page ≥ 1`, `1 ≤ limit ≤ 50`; filtros con Zod en `dto.ts` componiendo `src/shared/validation/` (nada de validación genérica inline).
+13. **Cambiar de refugio cambia los chats**: quien deja un refugio sale de sus conversaciones en el momento, y quien entra ve las vigentes (`cambiarRefugio`).
 13. Capas: routes → controller (HTTP puro) → service (transiciones y blindajes) → repository (Prisma). Service testeable con repository mockeado.
 
 ## 7. Criterios de aceptación
@@ -136,3 +137,4 @@ Contrato visual completo en API.ADMIN.md. El backend valida todo; el frontend so
 - 2026-08-24 (ncorrea-13): baja de usuario sin reversión por API — deliberado. Reactivar una baja confundiría los dos caminos ("suspendí" vs "eliminé"); si el equipo pide des-baja, se especifica aparte.
 - Suspender usuario vive acá aunque su HU sea la 3.4 (Módulo 3): el recurso es el mismo y Módulo 3 solo lo invoca tras un reporte.
 - Catálogos especies/razas y moderación quedan fuera a propósito: dependen de Fase 2 y de la entidad `ReporteProblema` respectivamente. Sus contratos ya bosquejados en API.ADMIN.md no cambian con esta spec salvo nombres de estados.
+- 2026-12-23: suspender oculta en vez de dar de baja (decisión del equipo): es reversible. Se implementa en las consultas de cada módulo.

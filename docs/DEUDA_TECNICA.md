@@ -4,7 +4,7 @@ Registro de lo que sabemos que está a medias, mal resuelto o postergado, **en l
 (`pethood-backend` y `pethood-frontend`). Vive acá, junto al resto de los documentos rectores,
 porque la mayor parte de la deuda es transversal y no tiene un módulo dueño.
 
-> Última revisión: **2026-10-22**
+> Última revisión: **2026-12-23**
 
 ## Cómo se usa
 
@@ -41,7 +41,7 @@ viejo que diga «ítem 7» siga apuntando a lo mismo.
 | 11 | La duración máxima del video la valida sólo el cliente | Baja | ambos |
 | 12 | En el frontend, `fotos` nombra algo que puede ser un video | Baja | frontend |
 | 13 | El socket de chat no conoce el perfil activo (switch refugio/adoptante) | Baja | ambos |
-| 14 | Al activar R2, los archivos privados vuelven a quedar públicos | **Alta** | backend |
+| ~~14~~ | ~~Al activar R2, los archivos privados vuelven a quedar públicos~~ | ✅ cerrada | — |
 | 15 | Nada llama a la sincronización del estado de la publicación: la mascota no cambia de estado | Baja | backend |
 | 16 | No se puede eliminar una publicación (sí editarla y pausarla/finalizarla) | Baja | ambos |
 | 17 | Cualquier miembro del refugio puede editar el perfil del refugio | Media | ambos |
@@ -57,7 +57,7 @@ viejo que diga «ítem 7» siga apuntando a lo mismo.
 | 27 | Moderación: las notificaciones no se pueden leer, no hay correo y no se avisa al reportado | Baja | backend |
 | ~~28~~ | ~~El dueño de un aviso de mascota perdida no puede retirarlo~~ | ✅ cerrada | — |
 | 29 | Campaña: el modelo no tiene alias ni CBU, ni confirmación de donaciones, ni baja | Media | backend |
-| 30 | El admin no puede ocultar un mensaje reportado (el autor sí puede eliminarlo) y ve una ventana fija de contexto | Baja | backend |
+| 30 | El admin ve una ventana fija de mensajes alrededor del reportado | Baja | backend |
 | 31 | El perfil público de un refugio cuenta publicaciones que su lista filtrada no muestra | Baja | backend |
 | 32 | En Render/Railway el log de auditoría en `logs/` se pierde en cada deploy | Media | backend |
 | 33 | `chat` tiene dos FK de origen y nada en base impide llenar las dos | Baja | backend |
@@ -68,13 +68,17 @@ viejo que diga «ítem 7» siga apuntando a lo mismo.
 | 38 | Las donaciones desde otro banco o billetera no se confirman solas | Media | ambos |
 | 39 | Notificaciones de Campañas/Perdidos/Reputación/Moderación completa/Historia Clínica/Soporte: pausado a propósito | Baja | backend |
 | 40 | `usuarios.repository.ts` importa `config/prisma.ts`, un `PrismaClient` DISTINTO del de `shared/prisma.ts` que usa el resto de los módulos — dos pools de conexión en vez de uno | Media | backend |
-| 41 | Documentos de identidad: archivos huérfanos al reemplazar y expuestos si se activa R2 | Media | backend |
+| 41 | Documentos de identidad: se guardan para siempre, sin plazo de borrado | Media | ambos |
 | 42 | `LogAuditoria` es un archivo efímero y ahora respalda el rollback de documentos | Media | backend |
 | 43 | El seguimiento de un tránsito ignora el período que declaró el adoptante (usa 180 días fijos) | Media | backend |
 | 44 | El backend tiene dos configuraciones de ESLint y probablemente solo corre la más corta | Baja | backend |
 | 45 | `apps/mobile/NUL` sin ignorar en el frontend: un nombre reservado de Windows | Baja | frontend |
 | 46 | El índice de `docs/specs/README.md` no coincide con el estado real de las specs | Baja | docs |
 | 47 | Los dashboards cuentan transiciones de estado, no el estado vigente de cada solicitud | Media | backend |
+| 48 | Cuentas de Google que ya quedaron con la identidad «verificada» | Media | backend |
+| ~~49~~ | ~~El registro no confirma el email~~ | ✅ cerrada | — |
+| 50 | Avisos de seguridad pendientes en dependencias | Media | ambos |
+| 51 | No hay términos ni política de privacidad, y nadie los acepta al registrarse | **Alta** | ambos |
 
 ---
 
@@ -98,9 +102,12 @@ migrar datos, y el frontend no cambió nada: `urlAbsoluta` ya dejaba pasar las U
 
 **Qué falta, y es lo único que falta.** Aprovisionar R2:
 
-1. Crear un bucket y un API token S3 en `https://dash.cloudflare.com` → R2.
-2. Completar `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` y
-   `R2_PUBLIC_BASE_URL` en el entorno de Render.
+1. Crear **dos** buckets y un API token S3 en `https://dash.cloudflare.com` → R2: uno con acceso
+   público (fotos de mascotas, perfiles) y otro **sin** acceso público (chat, historia clínica,
+   seguimientos, DNI y selfie).
+2. Completar `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME`,
+   `R2_PRIVATE_BUCKET_NAME` y `R2_PUBLIC_BASE_URL` en el entorno de Render. Sin el bucket privado,
+   o si es el mismo que el público, R2 cuenta como no configurado.
 3. Poner `R2_ENABLED=true`.
 
 **Hasta que eso pase, la deuda sigue abierta**: con el flag en `false` todo va a disco y los
@@ -108,9 +115,8 @@ archivos se siguen perdiendo en cada deploy. El código está listo y es seguro 
 porque con R2 apagado el comportamiento es idéntico al de antes — pero mergearlo **no** cierra
 el problema, sólo lo deja a un cambio de configuración de distancia.
 
-> Ojo al activarlo: un bucket público expone los archivos a quien tenga el link. No es peor
-> que hoy (`express.static` hace lo mismo), pero tampoco lo arregla — eso es el ítem 1, y
-> conviene resolverlo antes o junto con la activación.
+> Los archivos privados van al segundo bucket y se siguen pidiendo a este servidor, que verifica la
+> firma y redirige a un enlace de R2 que vence (ver ítem 14).
 
 ---
 
@@ -326,22 +332,11 @@ No se repite acá; el link va al detalle.
 
 ---
 
-## 14. Al activar R2, los archivos privados vuelven a quedar públicos — **Alta**
+## 14. Al activar R2, los archivos privados vuelven a quedar públicos — ✅ **CERRADA**
 
-**Qué pasa.** La firma del ítem 1 protege lo que sirve **este** servidor. Los archivos de R2
-los sirve Cloudflare directo desde un bucket público, sin pasar por acá, así que
-`firmarUrlArchivo` los deja pasar sin tocar — y un adjunto de chat en R2 vuelve a ser un link
-permanente que abre cualquiera.
-
-**Hoy no afecta a nadie:** `R2_ENABLED=false` y no hay bucket (ítem 3). Pero es una trampa con
-gatillo — el día que alguien active R2 para resolver el ítem 3, reabre el ítem 1 sin enterarse.
-
-**Cómo se arregla.** Firmar también del lado de R2, con `getSignedUrl` de
-`@aws-sdk/s3-request-presigner` (dependencia nueva, el proyecto sólo tiene `client-s3`), y que
-`firmarUrlArchivo` ramifique por destino igual que hace `storage.ts`. Conviene mantener la
-misma ventana de 6 h para no perder el cacheo.
-
-**Orden sugerido: este ítem ANTES que activar R2**, no después.
+Cerrada el 2026-12-23. Lo privado (`shared/archivosPrivados.ts`) va a un segundo bucket sin acceso
+público (`R2_PRIVATE_BUCKET_NAME`) y conserva la ruta de siempre: se pide a este servidor, que
+verifica la firma y redirige a un enlace temporal de R2 que no dura más que ella.
 
 ---
 
@@ -658,20 +653,13 @@ sus validaciones en `shared/validation/`), estado de confirmación en `Donacion`
 con notificación al refugio. Después, sumar `alias` y `cbu` a la `vista` de `CAMPANIA` y que
 `montoActual` cuente solo las confirmadas. Toca `docs/MODELO_DATOS.md`.
 
-## 30. El admin no puede ocultar un mensaje reportado y ve una ventana fija de contexto — Baja
+## 30. El admin ve una ventana fija de contexto — Baja
 
-**Qué pasa.** Desde el 2026-10-12 `Mensaje` tiene baja lógica, pero sólo la usa **su autor** al
-eliminarlo (ver `api-chat-sala.md`, «Responder y eliminar»). El admin todavía no: un reporte de
-mensaje se resuelve y el mensaje sigue visible para quien lo recibió, así que la única acción
-posible es suspender al autor (`PATCH /admin/usuarios/:id/suspender`). Además el admin ve los 10
-mensajes anteriores y los 10 posteriores (`VENTANA_CONTEXTO_MENSAJES`), sin forma de pedir más.
+Ocultar un mensaje reportado ya se puede (2026-12-23): `PATCH /admin/reportes/:id/ocultar-mensaje`.
 
-**Cómo se arregla.** La mitad difícil ya está: el modelo tiene `mensaje_fecha_baja`, el chat
-muestra un mensaje dado de baja como "Se eliminó este mensaje" sin su contenido, y existe el
-evento `chat:mensaje-eliminado` para que la sala se actualice en vivo. Falta una acción de admin
-que dé de baja el mensaje reportado (con `mensaje_usuario_baja` = el admin, y probablemente otro
-texto en la sala, "Un moderador eliminó este mensaje"). Para el contexto, un parámetro de
-ampliación en `GET /admin/reportes/:id` si en la práctica falta información.
+**Qué falta.** El admin ve los 10 mensajes anteriores y los 10 posteriores
+(`VENTANA_CONTEXTO_MENSAJES`), sin forma de pedir más. Si en la práctica falta información, sumar un
+parámetro de ampliación en `GET /admin/reportes/:id`.
 
 ## 31. El perfil público de un refugio cuenta publicaciones que su lista filtrada no muestra — Baja
 
@@ -814,17 +802,19 @@ plan gratis de Neon agotándose el doble de rápido).
 **Cómo se arregla.** Cambiar el import de `usuarios.repository.ts` a `shared/prisma.ts` y
 borrar `config/prisma.ts` si ningún otro archivo lo usa.
 
-## 41. Documentos de identidad: archivos huérfanos al reemplazar y expuestos si se activa R2 — Media
+## 41. Documentos de identidad: se guardan para siempre — Media
 
-**Qué pasa.** Spec 002.1 guarda DNI y selfie en `documentos-identidad/` (namespace privado, URL
-firmada). Dos huecos conocidos: (1) al reemplazar un documento el archivo viejo queda huérfano
-en storage, no se borra; (2) vale lo del ítem 14: con R2 activado las URLs absolutas no se firman,
-y el DNI de la gente quedaría accesible con solo tener el link.
+**Qué pasa.** Las fotos del DNI y la selfie (spec 002.1) no se borran nunca: ni al reemplazarlas, ni
+al revocar la verificación, ni **al dar de baja la cuenta**. Es a propósito por ahora (sirven para
+volver atrás una revisión), pero son los datos más sensibles que guardamos y no tienen plazo. Que
+quedaran públicas al activar R2 ya está resuelto (ítem 14).
 
-**Cómo se arregla.** Borrar el archivo anterior con `borrarImagen` al reemplazar (o cron de
-limpieza), y resolver el ítem 14 **antes** de activar R2 en producción: esto sube la urgencia, ya
-no son fotos de mascotas. Con R2 hay que servir `documentos-identidad/` desde un bucket
-**privado** y firmar con `getSignedUrl` al leer; `R2_PUBLIC_BASE_URL` es público y permanente.
+**Qué hay que decidir (equipo).** Cuánto tiempo se conservan después de verificar y después de la
+baja de la cuenta; si además se vuelven anónimos el nombre y la foto que siguen viendo sus contactos
+en el chat. Tiene que coincidir con lo que diga la política de privacidad (ítem 51).
+
+**Cómo se arregla.** Un trabajo diario que borre los archivos vencidos con `borrarImagen` y deje
+constancia en `LogAuditoria`.
 
 ## 42. `LogAuditoria` es un archivo efímero y ahora respalda el rollback de documentos — Media
 
@@ -907,17 +897,32 @@ revisar DNI ni selfie. Ya no lo hace, pero las cuentas marcadas antes conservan 
 las que tienen `usuario_google_id`, `usuario_verificado = true` y no tienen `usuario_dni_imagen_url`
 ni `usuario_selfie_url`.
 
-## 49. El registro no confirma el email — Media
+## 49. El registro no confirma el email — ✅ **CERRADA**
 
-**Qué pasa.** HU-1.1 pide un email de confirmación y la cuenta nace usable sin él. Alguien puede
-registrarse con el email de otra persona y dejarle puesta una contraseña; si después el dueño entra
-con Google, se vincula a esa misma cuenta y la contraseña ajena sigue sirviendo.
-
-**Arreglo.** Confirmar el email con un código al registrarse o, como mínimo, borrar la contraseña al
-vincular Google con una cuenta cuyo email nunca se confirmó.
+Cerrada el 2026-12-23: el registro pide un código que llega por mail y sin él no se entra. Cambiar el
+correo también lo pide, y vincular Google a una cuenta sin confirmar anula su contraseña. Ver spec 001.
 
 ## 50. Avisos de seguridad pendientes en dependencias — Media
 
 `zod` 3 en el backend (la corrección es zod 4, versión mayor) y las herramientas de Expo en
 `apps/mobile`, que está atrasada respecto de lo que pide su SDK (`npx expo install --check`):
 actualizarla exige probar en un teléfono.
+
+## 51. No hay términos ni política de privacidad — **Alta**
+
+**Qué pasa.** Los tres registros (app, panel y Google) crean la cuenta sin mostrar términos y
+condiciones ni política de privacidad, y sin que nadie los acepte. La app pide DNI, selfie, ubicación
+y teléfono: la Ley 25.326 exige informar para qué se usan y cómo pedir que se corrijan o se borren, y
+Google Play y App Store piden un enlace a la política para publicar la app.
+
+**Postergado a propósito** (decisión del 2026-12-23), pero **tiene que estar antes de salir a
+producción con usuarios reales**.
+
+**Qué falta.**
+
+1. Escribir los dos textos: qué datos se guardan, para qué, quién los ve, cuánto tiempo (ítem 41) y
+   cómo pedir la baja. Conviene que los revise alguien con conocimiento legal.
+2. Publicarlos en el sitio y enlazarlos desde la app, el panel y las tiendas.
+3. Una casilla obligatoria en los tres registros, y guardar **qué versión** aceptó cada persona y
+   cuándo (`usuario_terminos_version`, `usuario_terminos_fecha`).
+4. Al cambiar de versión, volver a pedir la aceptación al entrar.
