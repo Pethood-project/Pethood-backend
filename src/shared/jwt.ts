@@ -5,6 +5,8 @@ export interface PayloadToken {
   usuarioId: number;
   email?: string;
   roles: string[];
+  /** `Usuario.versionSesion` al firmar. Sin ella (tokens viejos) vale 0. */
+  versionSesion?: number;
 }
 
 export function firmarToken(payload: PayloadToken): string {
@@ -15,6 +17,7 @@ export function firmarToken(payload: PayloadToken): string {
       id: payload.usuarioId,
       email: payload.email,
       roles: payload.roles,
+      versionSesion: payload.versionSesion ?? 0,
     },
     env.JWT_SECRET,
     {
@@ -45,6 +48,6 @@ export function verificarToken(token: string): PayloadToken {
  * re-firma el mismo payload con una expiración nueva. No hay tabla de refresh-tokens.
  */
 export function refrescarToken(token: string): string {
-  const { usuarioId, email, roles } = verificarToken(token);
-  return firmarToken({ usuarioId, email, roles });
+  const { usuarioId, email, roles, versionSesion } = verificarToken(token);
+  return firmarToken({ usuarioId, email, roles, versionSesion });
 }

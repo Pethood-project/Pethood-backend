@@ -19,6 +19,7 @@ vi.mock('../../../../src/modules/auth/auth.repository', () => ({
 
 // El servicio real encola en BullMQ y sin Redis (como en el CI) se cuelga.
 vi.mock('../../../../src/modules/notificaciones/notificaciones.service');
+vi.mock('../../../../src/websockets/emisor');
 vi.mock('../../../../src/shared/logAuditoria', () => ({
   registrarAuditoria: vi.fn().mockResolvedValue(undefined),
 }));
@@ -41,7 +42,9 @@ import { limpiarIntentos } from '../../../../src/shared/rateLimit';
 import { limpiarCodigosReset } from '../../../../src/modules/auth/auth.resetStore';
 import { env } from '../../../../src/config/env';
 import * as notificaciones from '../../../../src/modules/notificaciones/notificaciones.service';
+import { verificarToken } from '../../../../src/shared/jwt';
 import * as r2 from '../../../../src/shared/r2';
+import { desconectarUsuario } from '../../../../src/websockets/emisor';
 
 const mockedRepo = vi.mocked(authRepo);
 
@@ -71,6 +74,7 @@ function usuarioFake(overrides: Partial<UsuarioConRoles> = {}): UsuarioConRoles 
     fechaNacimiento: new Date('1995-05-20'),
     googleId: null,
     verificado: false,
+    versionSesion: 0,
     imagenUrl: null,
     ubicacion: null,
     refugioId: null,
@@ -280,6 +284,17 @@ describe('auth.service', () => {
 
     expect(resultado.usuario.id).toBe(10);
     expect(mockedRepo.reactivarCuenta).toHaveBeenCalledWith(10, 2);
+  });
+
+  it('login firma el token con la versión de sesión de la cuenta', async () => {
+    const hash = await (await import('bcrypt')).hash('secreto123', 4);
+    mockedRepo.buscarPorEmail.mockResolvedValue(
+      usuarioFake({ contrasena: hash, versionSesion: 3 }),
+    );
+
+    const { token } = await login({ email: 'ana@mail.com', password: 'secreto123' });
+
+    expect(verificarToken(token).versionSesion).toBe(3);
   });
 
   it('login no reactiva una cuenta dada de baja por un admin', async () => {
@@ -548,6 +563,7 @@ describe('auth.service', () => {
     await resetearPassword({ email: 'ana@mail.com', codigo: codigo!, password: 'nuevaClave1' });
 
     expect(mockedRepo.actualizarContrasena).toHaveBeenCalledWith(10, expect.any(String));
+    expect(desconectarUsuario).toHaveBeenCalledWith(10);
   });
 
   it('quien dio de baja su cuenta la recupera con el código y el login la reactiva', async () => {

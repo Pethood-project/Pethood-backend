@@ -16,14 +16,18 @@ import type { Socket as ClienteSocket } from 'socket.io-client';
 import { io as conectar } from 'socket.io-client';
 import type { Server } from 'socket.io';
 import jwt from 'jsonwebtoken';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { env } from '../../../src/config/env';
 import { firmarToken } from '../../../src/shared/jwt';
+import * as authRepo from '../../../src/modules/auth/auth.repository';
 import * as repo from '../../../src/modules/chats/chats.repository';
 import { iniciarWebsockets } from '../../../src/websockets';
+import { desconectarUsuario } from '../../../src/websockets/emisor';
 import { limpiarPresencia } from '../../../src/websockets/presencia';
+import { sesionEnBase } from '../../helpers/sesion';
 
 vi.mock('../../../src/modules/chats/chats.repository');
+vi.mock('../../../src/modules/auth/auth.repository');
 
 const USUARIO = 7;
 const OTRO = 41;
@@ -85,6 +89,10 @@ beforeAll(async () => {
   url = `http://localhost:${direccion.port}`;
 });
 
+beforeEach(() => {
+  vi.mocked(authRepo.buscarSesion).mockResolvedValue(sesionEnBase());
+});
+
 afterEach(() => {
   for (const socket of abiertos.splice(0)) socket.disconnect();
   limpiarPresencia();
@@ -128,6 +136,28 @@ describe('handshake', () => {
     await esperar(socket, 'connect');
 
     expect(socket.connected).toBe(true);
+  });
+
+  it('con la sesión cortada (contraseña cambiada, cuenta suspendida) no conecta', async () => {
+    vi.mocked(authRepo.buscarSesion).mockResolvedValue(sesionEnBase({ versionSesion: 1 }));
+    const socket = cliente({ token: token(USUARIO) });
+
+    const error = await esperar<Error>(socket, 'connect_error');
+
+    expect(error.message).toBe('NO_AUTENTICADO');
+  });
+
+  it('desconectarUsuario corta todos sus sockets y ninguno ajeno', async () => {
+    const celular = cliente({ token: token(USUARIO) });
+    const otroCelular = cliente({ token: token(USUARIO) });
+    const ajeno = cliente({ token: token(OTRO) });
+    await Promise.all([celular, otroCelular, ajeno].map((s) => esperar(s, 'connect')));
+    const cortes = Promise.all([celular, otroCelular].map((s) => esperar(s, 'disconnect')));
+
+    desconectarUsuario(USUARIO);
+    await cortes;
+
+    expect(ajeno.connected).toBe(true);
   });
 
   it('un token que vence con el socket abierto lo desconecta avisando', async () => {

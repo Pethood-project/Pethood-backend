@@ -1,6 +1,7 @@
 import { env } from '../../config/env';
 import { AppError } from '../../middlewares/errorHandler';
 import { registrarAuditoria } from '../../shared/logAuditoria';
+import { desconectarUsuario } from '../../websockets/emisor';
 import * as notificaciones from '../notificaciones/notificaciones.service';
 import { ESTADO_USUARIO, ROL_API, ROL_DB, rolApiADb, rolesDbAApi } from '../../shared/roles';
 import { listarDeRefugio, listarDeUsuario } from '../resenas/resenas.service';
@@ -259,6 +260,7 @@ export async function suspenderUsuario(adminId: number, usuarioId: number, motiv
 
   const estadoSuspendido = await repo.buscarEstadoUsuarioPorNombre(ESTADO_USUARIO.SUSPENDIDO);
   const actualizado = await repo.cambiarEstadoUsuario(usuarioId, adminId, estadoSuspendido.id);
+  desconectarUsuario(usuarioId);
 
   await registrarAuditoria({
     usuarioId: adminId,
@@ -315,6 +317,7 @@ export async function bajaUsuario(adminId: number, usuarioId: number, motivo: st
 
   const estadoInactivo = await repo.buscarEstadoUsuarioPorNombre(ESTADO_USUARIO.INACTIVO);
   const actualizado = await repo.darDeBajaUsuario(usuarioId, adminId, estadoInactivo.id);
+  desconectarUsuario(usuarioId);
 
   await registrarAuditoria({
     usuarioId: adminId,

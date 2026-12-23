@@ -29,6 +29,8 @@ vi.mock('../../../../src/modules/resenas/resenas.service', () => ({
   listarDeRefugio: vi.fn(),
 }));
 
+vi.mock('../../../../src/websockets/emisor');
+
 vi.mock('../../../../src/shared/logAuditoria', () => ({
   registrarAuditoria: vi.fn().mockResolvedValue(undefined),
 }));
@@ -36,6 +38,8 @@ vi.mock('../../../../src/shared/logAuditoria', () => ({
 import * as repo from '../../../../src/modules/admin-usuarios/admin-usuarios.repository';
 import { registrarAuditoria } from '../../../../src/shared/logAuditoria';
 import * as service from '../../../../src/modules/admin-usuarios/admin-usuarios.service';
+
+import { desconectarUsuario } from '../../../../src/websockets/emisor';
 
 const mockedRepo = vi.mocked(repo);
 
@@ -232,6 +236,27 @@ describe('revocarVerificacion (baja lógica de documentos, spec 002.1)', () => {
     expect(resultado.verificado).toBe(false);
     expect(mockedRepo.buscarEstadoUsuarioPorNombre).toHaveBeenCalledWith(ESTADO_USUARIO.PENDIENTE);
     expect(mockedRepo.revocarVerificacion).toHaveBeenCalledWith(5, 1, 7);
+  });
+});
+
+describe('cortar la conexión al chat', () => {
+  beforeEach(() => {
+    mockedRepo.buscarUsuario.mockResolvedValue(usuarioFake());
+    mockedRepo.buscarEstadoUsuarioPorNombre.mockResolvedValue({ id: 3 } as never);
+    mockedRepo.cambiarEstadoUsuario.mockResolvedValue(usuarioFake());
+    mockedRepo.darDeBajaUsuario.mockResolvedValue(usuarioFake());
+  });
+
+  it('suspender desconecta los sockets de la persona', async () => {
+    await service.suspenderUsuario(1, 5, 'motivo');
+
+    expect(desconectarUsuario).toHaveBeenCalledWith(5);
+  });
+
+  it('dar de baja desconecta los sockets de la persona', async () => {
+    await service.bajaUsuario(1, 5, 'motivo');
+
+    expect(desconectarUsuario).toHaveBeenCalledWith(5);
   });
 });
 

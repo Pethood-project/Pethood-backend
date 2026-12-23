@@ -26,4 +26,13 @@ describe('auth.repository', () => {
     expect(datosGuardados()).toMatchObject({ googleId: 'sub-google' });
     expect(datosGuardados()).not.toHaveProperty('verificado');
   });
+
+  it('cambiar la contraseña sube la versión de sesión', async () => {
+    await actualizarContrasena(10, 'hash-nuevo');
+
+    expect(datosGuardados()).toMatchObject({
+      contrasena: 'hash-nuevo',
+      versionSesion: { increment: 1 },
+    });
+  });
 });

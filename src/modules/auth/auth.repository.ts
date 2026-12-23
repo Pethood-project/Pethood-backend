@@ -1,6 +1,11 @@
 import { Prisma } from '@prisma/client';
 import { prisma } from '../../config/prisma';
-import { datosAlta, datosModificacion, USUARIO_SISTEMA_ID } from '../../shared/auditoria';
+import {
+  CORTAR_SESIONES,
+  datosAlta,
+  datosModificacion,
+  USUARIO_SISTEMA_ID,
+} from '../../shared/auditoria';
 import { AppError } from '../../middlewares/errorHandler';
 
 const includeUsuario = {
@@ -129,15 +134,19 @@ export async function crearUsuarioConRol(
   }
 }
 
-/** Estado del refugio al que pertenece la persona, o `null` si no pertenece a ninguno. */
-export async function buscarEstadoRefugioDeUsuario(usuarioId: number): Promise<string | null> {
-  const usuario = await prisma.usuario.findUnique({
-    where: { id: usuarioId },
-    select: { refugio: { select: { fechaBaja: true, estado: { select: { nombre: true } } } } },
-  });
-  const refugio = usuario?.refugio;
-  if (!refugio) return null;
-  return refugio.fechaBaja ? 'Inactivo' : refugio.estado.nombre;
+const selectSesion = {
+  versionSesion: true,
+  fechaBaja: true,
+  estado: { select: { nombre: true } },
+  roles: { where: { fechaBaja: null }, select: { rol: { select: { nombre: true } } } },
+  refugio: { select: { fechaBaja: true, estado: { select: { nombre: true } } } },
+} as const;
+
+export type SesionEnBase = Prisma.UsuarioGetPayload<{ select: typeof selectSesion }>;
+
+/** Lo que `validarSesion` compara en cada pedido autenticado: solo lo indispensable. */
+export async function buscarSesion(usuarioId: number): Promise<SesionEnBase | null> {
+  return prisma.usuario.findUnique({ where: { id: usuarioId }, select: selectSesion });
 }
 
 export async function buscarEstadoRefugioPorNombre(nombre: string) {
@@ -218,6 +227,7 @@ export async function actualizarContrasena(usuarioId: number, hash: string): Pro
     where: { id: usuarioId },
     data: {
       contrasena: hash,
+      ...CORTAR_SESIONES,
       usuarioModificacion: usuarioId,
       fechaModificacion: new Date(),
     },

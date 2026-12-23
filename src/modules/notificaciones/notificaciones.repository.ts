@@ -1,5 +1,6 @@
 import { prisma } from '../../shared/prisma';
 import { datosAlta, datosBaja, USUARIO_SISTEMA_ID } from '../../shared/auditoria';
+import { ESTADO_USUARIO } from '../../shared/roles';
 
 /** Notificaciones visibles del usuario: propias y no dadas de baja. */
 function visiblesDe(usuarioId: number) {
@@ -130,10 +131,17 @@ export function darDeBaja(notificacionId: number, usuarioBaja: number) {
 
 // ─────────────── Dispositivos push ───────────────
 
-/** Todos los tokens activos del usuario, para mandarles un push de una sola tanda. */
+/**
+ * Todos los tokens activos del usuario, para mandarles un push de una sola tanda. Ninguno si la
+ * cuenta está de baja o suspendida: con la sesión cortada, la app no llega a desregistrarse.
+ */
 export function listarDispositivosActivos(usuarioId: number) {
   return prisma.dispositivoPush.findMany({
-    where: { usuarioId, fechaBaja: null },
+    where: {
+      usuarioId,
+      fechaBaja: null,
+      usuario: { fechaBaja: null, estado: { nombre: { not: ESTADO_USUARIO.SUSPENDIDO } } },
+    },
     select: { expoPushToken: true },
   });
 }

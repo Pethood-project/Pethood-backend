@@ -22,6 +22,7 @@ vi.mock('../../../../src/modules/usuarios/usuarios.repository', () => ({
 
 // El servicio real encola en BullMQ y sin Redis (como en el CI) se cuelga.
 vi.mock('../../../../src/modules/notificaciones/notificaciones.service');
+vi.mock('../../../../src/websockets/emisor');
 vi.mock('../../../../src/shared/logAuditoria', () => ({
   registrarAuditoria: vi.fn().mockResolvedValue(undefined),
 }));
@@ -48,6 +49,8 @@ import {
   subirDocumentos,
 } from '../../../../src/modules/usuarios/usuarios.service';
 import * as imagenPerfil from '../../../../src/shared/imagenPerfil';
+import { verificarToken } from '../../../../src/shared/jwt';
+import { desconectarUsuario } from '../../../../src/websockets/emisor';
 
 const mockedRepo = vi.mocked(repo);
 
@@ -225,6 +228,25 @@ describe('usuarios.service', () => {
     );
   });
 
+  it('cambiar password corta las demás sesiones y devuelve un token con la versión nueva', async () => {
+    mockedRepo.buscarHashContrasena.mockResolvedValue({ id: 10, contrasena: null });
+    mockedRepo.actualizarContrasena.mockResolvedValue({
+      email: 'ana@mail.com',
+      versionSesion: 4,
+      roles: [{ rol: { nombre: ROL_DB.ADOPTANTE } }],
+    });
+
+    const { token } = await cambiarPassword(10, { passwordNueva: 'nuevaClave1' });
+
+    expect(verificarToken(token)).toMatchObject({
+      usuarioId: 10,
+      email: 'ana@mail.com',
+      roles: [ROL_API.ADOPTANTE],
+      versionSesion: 4,
+    });
+    expect(desconectarUsuario).toHaveBeenCalledWith(10);
+  });
+
   it('da de baja la cuenta y deja auditoría, también si el usuario es de Google', async () => {
     mockedRepo.buscarPerfil.mockResolvedValue(
       perfilFake({ googleId: 'google-abc', contrasena: null }),
@@ -237,6 +259,7 @@ describe('usuarios.service', () => {
     await darDeBajaCuenta(10);
 
     expect(mockedRepo.darDeBajaCuenta).toHaveBeenCalledWith(10, 4, 5, 6);
+    expect(desconectarUsuario).toHaveBeenCalledWith(10);
   });
 
   it('avisa, sin culpar a nadie, a quienes esperaban respuesta de quien cerró su cuenta', async () => {

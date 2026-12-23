@@ -9,6 +9,7 @@ import { aRefugioDeSesion } from '../../shared/refugioSesion';
 import { estaBloqueado, limpiarIntentos, registrarFallo } from '../../shared/rateLimit';
 import { ESTADO_USUARIO, ROL_API, rolApiADb, rolesDbAApi } from '../../shared/roles';
 import { r2Habilitado, subirImagenPerfil, type ArchivoSubida } from '../../shared/r2';
+import { desconectarUsuario } from '../../websockets/emisor';
 import * as notificaciones from '../notificaciones/notificaciones.service';
 import type {
   LoginBody,
@@ -51,7 +52,12 @@ function aRespuesta(usuario: UsuarioConRoles): RespuestaAuth {
       // esperar a que le venza la sesión.
       refugio: aRefugioDeSesion(usuario.refugio),
     },
-    token: firmarToken({ usuarioId: usuario.id, email: usuario.email, roles: rolesApi }),
+    token: firmarToken({
+      usuarioId: usuario.id,
+      email: usuario.email,
+      roles: rolesApi,
+      versionSesion: usuario.versionSesion,
+    }),
   };
 }
 
@@ -478,6 +484,7 @@ export async function resetearPassword(body: ResetearBody): Promise<void> {
 
   const hash = await bcrypt.hash(body.password, BCRYPT_COST);
   await authRepo.actualizarContrasena(usuario.id, hash);
+  desconectarUsuario(usuario.id);
 
   await registrarAuditoria({
     usuarioId: usuario.id,
