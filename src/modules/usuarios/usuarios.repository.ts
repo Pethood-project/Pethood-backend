@@ -268,7 +268,8 @@ export interface SolicitudCerradaPorBaja {
  *   mascotas particulares quedan Cerradas (las del refugio las siguen viendo los demás
  *   miembros). Ninguna se da de baja: se siguen viendo con su estado final;
  * - retira publicaciones y mascotas particulares;
- * - limpia favoritos;
+ * - retira sus avisos de mascotas perdidas: sin cuenta no hay a quién escribirle;
+ * - limpia favoritos y los teléfonos que recibían sus notificaciones;
  * - marca al usuario con estado Inactivo + fechaBaja.
  *
  * Devuelve las solicitudes de otras personas que se cerraron, para avisarles.
@@ -345,7 +346,15 @@ export async function darDeBajaCuenta(
       });
     }
 
+    await tx.animalPerdido.updateMany({
+      where: { usuarioReportanteId: usuarioId, fechaBaja: null },
+      data: baja,
+    });
     await tx.favorito.updateMany({
+      where: { usuarioId, fechaBaja: null },
+      data: baja,
+    });
+    await tx.dispositivoPush.updateMany({
       where: { usuarioId, fechaBaja: null },
       data: baja,
     });
