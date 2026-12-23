@@ -7,12 +7,19 @@ import {
   textoSchema,
   urlSchema,
 } from '../../shared/validation/schemas';
-import { nombrePersonaSchema, emailSchema, passwordSchema, telefonoSchema } from '../auth/auth.dto';
+import {
+  codigoSchema,
+  emailSchema,
+  nombrePersonaSchema,
+  passwordSchema,
+  telefonoSchema,
+} from '../auth/auth.dto';
 
 export const actualizarPerfilBodySchema = z.object({
   nombre: nombrePersonaSchema,
   apellido: nombrePersonaSchema,
-  email: emailSchema,
+  // No se edita acá: si llega, tiene que ser el que ya tiene (ver `solicitarCambioEmail`).
+  email: emailSchema.optional(),
   telefono: telefonoSchema,
   // Dirección estructurada que se geocodifica (node-geocoder). Opcional: sin los tres campos
   // completos no se toca la ubicación ni las coordenadas del perfil.
@@ -74,6 +81,21 @@ export const cambiarPasswordBodySchema = z.object({
 });
 
 export type CambiarPasswordBody = z.infer<typeof cambiarPasswordBodySchema>;
+
+export const solicitarCambioEmailBodySchema = z.object({
+  emailNuevo: emailSchema,
+  // Obligatoria si la cuenta tiene contraseña; las de Google pueden no tener.
+  passwordActual: z.string().min(1, 'La contraseña actual es obligatoria.').optional(),
+});
+
+export type SolicitarCambioEmailBody = z.infer<typeof solicitarCambioEmailBodySchema>;
+
+export const confirmarCambioEmailBodySchema = z.object({
+  emailNuevo: emailSchema,
+  codigo: codigoSchema,
+});
+
+export type ConfirmarCambioEmailBody = z.infer<typeof confirmarCambioEmailBodySchema>;
 
 export interface DocumentosIdentidadDto {
   dniImagenUrl: string | null;

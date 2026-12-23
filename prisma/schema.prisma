@@ -364,6 +364,8 @@ model Usuario {
   nombre              String    @map("usuario_nombre")
   apellido            String    @map("usuario_apellido")
   email               String    @unique @map("usuario_email")
+  // Probó con un código (o con Google) que el correo es suyo. Sin esto no se puede entrar.
+  emailConfirmado     Boolean   @default(false) @map("usuario_email_confirmado")
   // Nullable: las cuentas creadas solo con Google no tienen contraseña local.
   contrasena          String?   @map("usuario_contrasena")
   telefono            String?   @map("usuario_telefono")

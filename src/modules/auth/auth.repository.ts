@@ -25,6 +25,7 @@ export interface DatosNuevoUsuario {
   nombre: string;
   apellido: string;
   email: string;
+  emailConfirmado: boolean;
   contrasena?: string;
   telefono?: string;
   dni?: string;
@@ -98,6 +99,7 @@ export async function crearUsuarioConRol(
           nombre: datos.nombre,
           apellido: datos.apellido,
           email: datos.email,
+          emailConfirmado: datos.emailConfirmado,
           contrasena: datos.contrasena,
           telefono: datos.telefono,
           dni: datos.dni,
@@ -181,6 +183,7 @@ export async function crearRefugioConMiembro(
           nombre: persona.nombre,
           apellido: persona.apellido,
           email: persona.email,
+          emailConfirmado: persona.emailConfirmado,
           contrasena: persona.contrasena,
           verificado: false,
           estadoId: persona.estadoId,
@@ -205,16 +208,19 @@ export async function crearRefugioConMiembro(
   }
 }
 
+/** Google prueba que el correo es de quien entra, así que la cuenta queda confirmada. */
 export async function vincularGoogleId(
   usuarioId: number,
   googleId: string,
-  imagenUrl?: string,
+  { imagenUrl, anularContrasena }: { imagenUrl?: string; anularContrasena: boolean },
 ): Promise<UsuarioConRoles> {
   return prisma.usuario.update({
     where: { id: usuarioId },
     data: {
       googleId,
       imagenUrl,
+      emailConfirmado: true,
+      ...(anularContrasena ? { contrasena: null, ...CORTAR_SESIONES } : {}),
       usuarioModificacion: usuarioId,
       fechaModificacion: new Date(),
     },
@@ -222,11 +228,21 @@ export async function vincularGoogleId(
   });
 }
 
+export async function confirmarEmail(usuarioId: number): Promise<UsuarioConRoles> {
+  return prisma.usuario.update({
+    where: { id: usuarioId },
+    data: { emailConfirmado: true, ...datosModificacion(usuarioId) },
+    include: includeUsuario,
+  });
+}
+
+/** El código para cambiarla llegó por mail: también prueba que el correo es de esa persona. */
 export async function actualizarContrasena(usuarioId: number, hash: string): Promise<void> {
   await prisma.usuario.update({
     where: { id: usuarioId },
     data: {
       contrasena: hash,
+      emailConfirmado: true,
       ...CORTAR_SESIONES,
       usuarioModificacion: usuarioId,
       fechaModificacion: new Date(),

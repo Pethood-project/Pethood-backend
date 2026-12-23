@@ -9,7 +9,9 @@ import {
   cargarDniBodySchema,
   actualizarUbicacionBodySchema,
   cambiarPasswordBodySchema,
+  confirmarCambioEmailBodySchema,
   previewUbicacionBodySchema,
+  solicitarCambioEmailBodySchema,
 } from './usuarios.dto';
 
 export const usuariosRouter = Router();
@@ -39,6 +41,19 @@ usuariosRouter.patch(
   autenticar,
   validar(cambiarPasswordBodySchema),
   controller.cambiarPassword,
+);
+// Cambiar el correo en dos pasos: código al correo nuevo y confirmación.
+usuariosRouter.post(
+  '/me/email',
+  autenticar,
+  validar(solicitarCambioEmailBodySchema),
+  controller.solicitarCambioEmail,
+);
+usuariosRouter.post(
+  '/me/email/confirmar',
+  autenticar,
+  validar(confirmarCambioEmailBodySchema),
+  controller.confirmarCambioEmail,
 );
 // Edición manual del link del mapa (lápiz de "Ubicación" en Mi Perfil).
 usuariosRouter.patch(

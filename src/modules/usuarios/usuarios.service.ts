@@ -3,12 +3,13 @@ import bcrypt from 'bcrypt';
 import { env } from '../../config/env';
 import { AppError } from '../../middlewares/errorHandler';
 import type { Ambito } from '../../shared/ambito';
+import { codigoDeDesarrollo, consumirCodigo, crearCodigo } from '../../shared/codigos';
 import { direccionDesdeCampos, geocodificarDireccion } from '../../shared/geocoding';
 import { resolverCoordenadasDeMapsUrl } from '../../shared/geo';
 import { persistirImagenPerfil } from '../../shared/imagenPerfil';
 import { firmarToken } from '../../shared/jwt';
 import { registrarAuditoria } from '../../shared/logAuditoria';
-import { estaBloqueado, registrarFallo } from '../../shared/rateLimit';
+import { estaBloqueado, limpiarIntentos, registrarFallo } from '../../shared/rateLimit';
 import { ESTADO_USUARIO, ROL_DB, rolesDbAApi } from '../../shared/roles';
 import { borrarImagenes, guardarImagen } from '../../shared/storage';
 import { firmarUrlArchivo } from '../../shared/urlFirmada';
@@ -19,8 +20,10 @@ import type {
   PerfilPublicoUsuarioDto,
   ActualizarPerfilBody,
   CambiarPasswordBody,
+  ConfirmarCambioEmailBody,
   PerfilPropio,
   PreviewUbicacionBody,
+  SolicitarCambioEmailBody,
   UbicacionGeocodificadaDto,
 } from './usuarios.dto';
 import { aRefugioDeSesion } from '../../shared/refugioSesion';
@@ -98,11 +101,13 @@ export async function actualizarPerfil(
     throw new AppError('NO_AUTENTICADO', 'No encontramos tu sesión.', 401);
   }
 
-  if (body.email !== actual.email) {
-    const existente = await repo.buscarPorEmail(body.email);
-    if (existente && existente.id !== usuarioId) {
-      throw new AppError('EMAIL_DUPLICADO', 'El correo ingresado ya está en uso.', 409);
-    }
+  // La app anterior manda siempre el correo: solo se rechaza si es otro.
+  if (body.email !== undefined && body.email !== actual.email) {
+    throw new AppError(
+      'EMAIL_REQUIERE_CODIGO',
+      'Para cambiar el correo hay que confirmarlo con un código. Actualizá la app y usá «Cambiar correo».',
+      409,
+    );
   }
 
   // Solo se geocodifica si la dirección estructurada cambió y está completa. Así, editar el
@@ -289,6 +294,103 @@ export async function previewUbicacion(
   return ubicacion;
 }
 
+/** Token para que siga adentro el dispositivo desde el que se cortaron las demás sesiones. */
+function tokenVigente(
+  usuarioId: number,
+  cuenta: Awaited<ReturnType<typeof repo.actualizarContrasena>>,
+): string {
+  return firmarToken({
+    usuarioId,
+    email: cuenta.email,
+    roles: rolesDbAApi(cuenta.roles.map((vinculo) => vinculo.rol.nombre)),
+    versionSesion: cuenta.versionSesion,
+  });
+}
+
+/** Primer paso para cambiar el correo: manda un código al nuevo. Todavía no cambia nada. */
+export async function solicitarCambioEmail(
+  usuarioId: number,
+  body: SolicitarCambioEmailBody,
+): Promise<{ mensaje: string; codigo?: string }> {
+  // Cuenta todos los pedidos: frena probar contraseñas y mandar mails a correos ajenos.
+  const claveLimite = `cambio-email:${usuarioId}`;
+  if (estaBloqueado(claveLimite)) {
+    throw new AppError(
+      'DEMASIADOS_INTENTOS',
+      'Demasiados intentos. Esperá unos minutos e intentalo de nuevo.',
+      429,
+    );
+  }
+  registrarFallo(claveLimite);
+
+  const usuario = await repo.buscarPerfil(usuarioId);
+  if (!usuario) throw new AppError('NO_AUTENTICADO', 'No encontramos tu sesión.', 401);
+
+  if (usuario.contrasena) {
+    const ok =
+      body.passwordActual !== undefined &&
+      (await bcrypt.compare(body.passwordActual, usuario.contrasena));
+    if (!ok) {
+      throw new AppError('CONTRASENA_INCORRECTA', 'La contraseña actual no es correcta.', 400);
+    }
+  }
+
+  if (body.emailNuevo === usuario.email) {
+    throw new AppError('VALIDACION', 'Ese ya es tu correo.', 400);
+  }
+  if (await repo.buscarPorEmail(body.emailNuevo)) {
+    throw new AppError('EMAIL_DUPLICADO', 'El correo ingresado ya está en uso.', 409);
+  }
+
+  const codigo = crearCodigo('CAMBIAR_EMAIL', body.emailNuevo, usuarioId);
+  await notificaciones.enviarMailDirecto({
+    to: body.emailNuevo,
+    asunto: `${codigo} es tu código para cambiar el correo de PetHood`,
+    texto: `Tu código es ${codigo}. Vence en 30 minutos.\n\nSi no pediste usar este correo en PetHood, ignorá este mensaje.`,
+  });
+
+  return {
+    mensaje: 'Te enviamos un código al correo nuevo.',
+    ...codigoDeDesarrollo(body.emailNuevo, codigo),
+  };
+}
+
+/** Segundo paso: con el código cambia el correo, corta las demás sesiones y avisa al anterior. */
+export async function confirmarCambioEmail(
+  usuarioId: number,
+  body: ConfirmarCambioEmailBody,
+): Promise<{ token: string }> {
+  if (consumirCodigo('CAMBIAR_EMAIL', body.emailNuevo, body.codigo) !== usuarioId) {
+    throw new AppError(
+      'CODIGO_INVALIDO',
+      'El código es inválido o expiró. Pedí uno nuevo e intentalo de nuevo.',
+      400,
+    );
+  }
+
+  const usuario = await repo.buscarPerfil(usuarioId);
+  if (!usuario) throw new AppError('NO_AUTENTICADO', 'No encontramos tu sesión.', 401);
+
+  const actualizado = await repo.cambiarEmail(usuarioId, body.emailNuevo);
+  desconectarUsuario(usuarioId);
+  limpiarIntentos(`cambio-email:${usuarioId}`);
+
+  await registrarAuditoria({
+    usuarioId,
+    accion: 'CAMBIAR_EMAIL',
+    entidad: 'Usuario',
+    entidadId: usuarioId,
+  });
+
+  await notificaciones.enviarMailDirecto({
+    to: usuario.email,
+    asunto: 'El correo de tu cuenta de PetHood cambió',
+    texto: `Tu cuenta de PetHood ahora usa otro correo y este dejó de servir para entrar.\n\nSi no fuiste vos, escribinos ya mismo a ${env.MAIL_SOPORTE}.`,
+  });
+
+  return { token: tokenVigente(usuarioId, actualizado) };
+}
+
 /**
  * Cambia la contraseña y corta todas las sesiones abiertas. Devuelve un token nuevo para que el
  * dispositivo desde el que se cambió siga adentro.
@@ -335,14 +437,7 @@ export async function cambiarPassword(
     usuarioAlta: usuarioId,
   });
 
-  return {
-    token: firmarToken({
-      usuarioId,
-      email: actualizado.email,
-      roles: rolesDbAApi(actualizado.roles.map((vinculo) => vinculo.rol.nombre)),
-      versionSesion: actualizado.versionSesion,
-    }),
-  };
+  return { token: tokenVigente(usuarioId, actualizado) };
 }
 
 /**

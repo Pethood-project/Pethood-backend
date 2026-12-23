@@ -1,3 +1,4 @@
+import bcrypt from 'bcrypt';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../../../src/middlewares/errorHandler';
 import type { UsuarioConRoles } from '../../../../src/modules/auth/auth.repository';
@@ -15,6 +16,7 @@ vi.mock('../../../../src/modules/auth/auth.repository', () => ({
   vincularGoogleId: vi.fn(),
   actualizarContrasena: vi.fn(),
   reactivarCuenta: vi.fn(),
+  confirmarEmail: vi.fn(),
 }));
 
 // El servicio real encola en BullMQ y sin Redis (como en el CI) se cuelga.
@@ -31,15 +33,17 @@ vi.mock('../../../../src/shared/r2', () => ({
 
 import * as authRepo from '../../../../src/modules/auth/auth.repository';
 import {
+  confirmarEmail,
   login,
   loginConGoogle,
+  reenviarCodigo,
   registrar,
   registrarRefugio,
   resetearPassword,
   solicitarRecuperacion,
 } from '../../../../src/modules/auth/auth.service';
 import { limpiarIntentos } from '../../../../src/shared/rateLimit';
-import { limpiarCodigosReset } from '../../../../src/modules/auth/auth.resetStore';
+import { limpiarCodigos } from '../../../../src/shared/codigos';
 import { env } from '../../../../src/config/env';
 import * as notificaciones from '../../../../src/modules/notificaciones/notificaciones.service';
 import { verificarToken } from '../../../../src/shared/jwt';
@@ -68,6 +72,7 @@ function usuarioFake(overrides: Partial<UsuarioConRoles> = {}): UsuarioConRoles 
     nombre: 'Ana',
     apellido: 'Perez',
     email: 'ana@mail.com',
+    emailConfirmado: true,
     contrasena: 'hash',
     telefono: null,
     dni: null,
@@ -127,7 +132,7 @@ function usuarioDadoDeBaja(overrides: Partial<UsuarioConRoles> = {}): UsuarioCon
 describe('auth.service', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    limpiarCodigosReset();
+    limpiarCodigos();
     env.NODE_ENV = 'test';
     env.DEVOLVER_CODIGO_RECUPERACION = true;
     vi.mocked(r2.r2Habilitado).mockReturnValue(false);
@@ -155,23 +160,147 @@ describe('auth.service', () => {
     });
   });
 
-  it('registra un adoptante y devuelve token + rol de API', async () => {
-    mockedRepo.buscarPorEmail.mockResolvedValue(null);
-    mockedRepo.crearUsuarioConRol.mockResolvedValue(usuarioFake({ contrasena: 'hash' }));
+  const ALTA = {
+    nombre: 'Ana',
+    apellido: 'Perez',
+    email: 'ana@mail.com',
+    password: 'secreto123',
+    fechaNacimiento: '20/05/1995',
+    telefono: '2615123456',
+    dni: '30111222',
+    rol: ROL_API.ADOPTANTE,
+  };
+  const sinConfirmar = (extra: Partial<UsuarioConRoles> = {}) =>
+    usuarioFake({ emailConfirmado: false, ...extra });
 
-    const resultado = await registrar({
-      nombre: 'Ana',
-      apellido: 'Perez',
-      email: 'ana@mail.com',
-      password: 'secreto123',
-      fechaNacimiento: '20/05/1995',
-      telefono: '2615123456',
-      rol: ROL_API.ADOPTANTE,
+  describe('confirmar el correo para entrar', () => {
+    it('al registrarse no se entra: se manda un código al correo', async () => {
+      mockedRepo.buscarPorEmail.mockResolvedValue(null);
+      mockedRepo.crearUsuarioConRol.mockResolvedValue(sinConfirmar());
+
+      const resultado = await registrar(ALTA);
+
+      expect(resultado).toEqual({
+        mensaje: expect.any(String),
+        email: 'ana@mail.com',
+        codigo: expect.stringMatching(/^\d{6}$/),
+      });
+      expect(mockedRepo.crearUsuarioConRol).toHaveBeenCalledWith(
+        expect.objectContaining({ emailConfirmado: false }),
+        3,
+      );
+      expect(notificaciones.enviarMailDirecto).toHaveBeenCalledWith(
+        expect.objectContaining({
+          to: 'ana@mail.com',
+          texto: expect.stringContaining(resultado.codigo!),
+        }),
+      );
+      expect(notificaciones.notificar).not.toHaveBeenCalled();
     });
 
-    expect(resultado.usuario.roles).toEqual([ROL_API.ADOPTANTE]);
-    expect(resultado.token.split('.')).toHaveLength(3);
-    expect(mockedRepo.crearUsuarioConRol).toHaveBeenCalledOnce();
+    it('en producción la respuesta no trae el código', async () => {
+      env.NODE_ENV = 'production';
+      mockedRepo.buscarPorEmail.mockResolvedValue(null);
+      mockedRepo.crearUsuarioConRol.mockResolvedValue(sinConfirmar());
+
+      expect(await registrar(ALTA)).not.toHaveProperty('codigo');
+    });
+
+    it('con el código se confirma, se entra y recién ahí llega la bienvenida', async () => {
+      mockedRepo.buscarPorEmail.mockResolvedValue(sinConfirmar());
+      mockedRepo.confirmarEmail.mockResolvedValue(usuarioFake());
+
+      const { codigo } = await reenviarCodigo({ email: 'ana@mail.com' });
+      const sesion = await confirmarEmail({ email: 'ana@mail.com', codigo: codigo! });
+
+      expect(mockedRepo.confirmarEmail).toHaveBeenCalledWith(10);
+      expect(verificarToken(sesion.token)).toMatchObject({ usuarioId: 10 });
+      expect(notificaciones.notificar).toHaveBeenCalledWith(
+        expect.objectContaining({ tipo: 'CUENTA_BIENVENIDA' }),
+      );
+    });
+
+    it('un código equivocado no confirma nada', async () => {
+      mockedRepo.buscarPorEmail.mockResolvedValue(sinConfirmar());
+      const { codigo } = await reenviarCodigo({ email: 'ana@mail.com' });
+
+      await expect(
+        confirmarEmail({ email: 'ana@mail.com', codigo: codigo === '111111' ? '222222' : '111111' }),
+      ).rejects.toMatchObject({ codigo: 'CODIGO_INVALIDO', httpStatus: 400 });
+      expect(mockedRepo.confirmarEmail).not.toHaveBeenCalled();
+    });
+
+    it('el código de recuperar la contraseña no sirve para confirmar', async () => {
+      mockedRepo.buscarPorEmail.mockResolvedValue(sinConfirmar());
+      const { codigo } = await solicitarRecuperacion({ email: 'ana@mail.com' });
+
+      await expect(
+        confirmarEmail({ email: 'ana@mail.com', codigo: codigo! }),
+      ).rejects.toMatchObject({ codigo: 'CODIGO_INVALIDO' });
+    });
+
+    it('si la cuenta se suspendió mientras tanto, el código no la deja entrar', async () => {
+      mockedRepo.buscarPorEmail.mockResolvedValue(sinConfirmar());
+      const { codigo } = await reenviarCodigo({ email: 'ana@mail.com' });
+      mockedRepo.buscarPorEmail.mockResolvedValue(
+        sinConfirmar({ estado: estadoUsuario(ESTADO_USUARIO.SUSPENDIDO, 3) }),
+      );
+
+      await expect(
+        confirmarEmail({ email: 'ana@mail.com', codigo: codigo! }),
+      ).rejects.toMatchObject({ codigo: 'USUARIO_SUSPENDIDO' });
+      expect(mockedRepo.confirmarEmail).not.toHaveBeenCalled();
+    });
+
+    it('login con la contraseña correcta avisa que falta confirmar y no da sesión', async () => {
+      const contrasena = await bcrypt.hash('secreto123', 4);
+      mockedRepo.buscarPorEmail.mockResolvedValue(sinConfirmar({ contrasena }));
+
+      await expect(login({ email: 'ana@mail.com', password: 'secreto123' })).rejects.toMatchObject({
+        codigo: 'EMAIL_SIN_CONFIRMAR',
+        httpStatus: 403,
+      });
+    });
+
+    it('login con otra contraseña no cuenta que la cuenta está sin confirmar', async () => {
+      const contrasena = await bcrypt.hash('secreto123', 4);
+      mockedRepo.buscarPorEmail.mockResolvedValue(sinConfirmar({ contrasena }));
+
+      await expect(login({ email: 'ana@mail.com', password: 'otra' })).rejects.toMatchObject({
+        codigo: 'CREDENCIALES_INVALIDAS',
+      });
+      limpiarIntentos('ana@mail.com');
+    });
+
+    it.each([
+      ['no existe', null],
+      ['ya está confirmada', usuarioFake()],
+    ])('reenviar responde lo mismo si la cuenta %s, sin mandar nada', async (_caso, cuenta) => {
+      mockedRepo.buscarPorEmail.mockResolvedValue(cuenta);
+
+      const resultado = await reenviarCodigo({ email: 'ana@mail.com' });
+
+      expect(resultado).toEqual({ mensaje: expect.any(String) });
+      expect(notificaciones.enviarMailDirecto).not.toHaveBeenCalled();
+    });
+
+    it('Google en una cuenta sin confirmar anula la contraseña que puso otra persona', async () => {
+      mockedRepo.buscarPorGoogleId.mockResolvedValue(null);
+      mockedRepo.buscarPorEmail.mockResolvedValue(sinConfirmar());
+      mockedRepo.vincularGoogleId.mockResolvedValue(usuarioFake({ googleId: 'sub-google' }));
+
+      await loginConGoogle({
+        googleId: 'sub-google',
+        email: 'ana@mail.com',
+        nombre: 'Ana',
+        apellido: 'Perez',
+      });
+
+      expect(mockedRepo.vincularGoogleId).toHaveBeenCalledWith(10, 'sub-google', {
+        imagenUrl: undefined,
+        anularContrasena: true,
+      });
+    });
   });
 
   it('sube la foto a R2 y guarda solo la URL en el usuario', async () => {
@@ -183,7 +312,7 @@ describe('auth.service', () => {
     vi.mocked(r2.subirImagenPerfil).mockResolvedValue('https://cdn.pethood.test/perfiles/abc.jpg');
 
     const archivo = { buffer: Buffer.from('fake'), mimetype: 'image/jpeg' };
-    const resultado = await registrar(
+    await registrar(
       {
         nombre: 'Ana',
         apellido: 'Perez',
@@ -201,7 +330,6 @@ describe('auth.service', () => {
       expect.objectContaining({ imagenUrl: 'https://cdn.pethood.test/perfiles/abc.jpg' }),
       3,
     );
-    expect(resultado.usuario.imagenUrl).toBe('https://cdn.pethood.test/perfiles/abc.jpg');
   });
 
   it('si R2 está desactivado, registra sin subir la foto', async () => {
@@ -353,7 +481,10 @@ describe('auth.service', () => {
     });
 
     expect(resultado.usuario.id).toBe(10);
-    expect(mockedRepo.vincularGoogleId).toHaveBeenCalledWith(10, 'sub-google', undefined);
+    expect(mockedRepo.vincularGoogleId).toHaveBeenCalledWith(10, 'sub-google', {
+      imagenUrl: undefined,
+      anularContrasena: false,
+    });
   });
 
   it('vincular Google no pisa la foto que la persona ya tenía', async () => {
@@ -370,7 +501,10 @@ describe('auth.service', () => {
       imagenUrl: 'https://google.test/foto.jpg',
     });
 
-    expect(mockedRepo.vincularGoogleId).toHaveBeenCalledWith(10, 'sub-google', undefined);
+    expect(mockedRepo.vincularGoogleId).toHaveBeenCalledWith(10, 'sub-google', {
+      imagenUrl: undefined,
+      anularContrasena: false,
+    });
   });
 
   it('login con Google reactiva una cuenta dada de baja por el mismo usuario', async () => {
@@ -646,6 +780,10 @@ describe('registrarRefugio', () => {
     const r = await registrarRefugio(body);
 
     expect(r.refugio).toEqual({ id: 5, nombre: 'Patitas', estado: 'Pendiente_Verificacion' });
+    expect(r.email).toBe('bruno@mail.com');
+    expect(notificaciones.enviarMailDirecto).toHaveBeenCalledWith(
+      expect.objectContaining({ to: 'bruno@mail.com' }),
+    );
     const [persona, refugio, rolIds] = mockedRepo.crearRefugioConMiembro.mock.calls[0]!;
     expect(persona.contrasena).not.toBe(body.password);
     expect(refugio).toMatchObject({ nombre: 'Patitas', estadoId: 7 });

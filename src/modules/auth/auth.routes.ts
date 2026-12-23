@@ -6,9 +6,11 @@ import { validar } from '../../middlewares/validar';
 import * as authController from './auth.controller';
 import {
   canjeGoogleBodySchema,
+  confirmarEmailBodySchema,
   googleIdTokenBodySchema,
   loginBodySchema,
   recuperarBodySchema,
+  reenviarCodigoBodySchema,
   registroBodySchema,
   registroRefugioBodySchema,
   resetearBodySchema,
@@ -29,6 +31,17 @@ authRouter.post(
   comprimirImagen,
   validar(registroRefugioBodySchema),
   authController.registroRefugio,
+);
+// Confirmar el correo: registrarse no abre sesión hasta ingresar el código que llega por mail.
+authRouter.post(
+  '/confirmar-email',
+  validar(confirmarEmailBodySchema),
+  authController.confirmarEmail,
+);
+authRouter.post(
+  '/reenviar-codigo',
+  validar(reenviarCodigoBodySchema),
+  authController.reenviarCodigo,
 );
 authRouter.post('/login', validar(loginBodySchema), authController.login);
 authRouter.post('/logout', autenticar, authController.logout);

@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import bcrypt from 'bcrypt';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { AppError } from '../../../../src/middlewares/errorHandler';
 import type { UsuarioPerfil } from '../../../../src/modules/usuarios/usuarios.repository';
@@ -12,6 +13,7 @@ vi.mock('../../../../src/modules/usuarios/usuarios.repository', () => ({
   actualizarPerfil: vi.fn(),
   actualizarUbicacion: vi.fn(),
   actualizarContrasena: vi.fn(),
+  cambiarEmail: vi.fn(),
   buscarHashContrasena: vi.fn(),
   buscarEstadoUsuarioPorNombre: vi.fn(),
   buscarEstadoSolicitudPorNombre: vi.fn(),
@@ -44,12 +46,17 @@ import {
   actualizarUbicacion,
   cambiarPassword,
   cargarDni,
+  confirmarCambioEmail,
   darDeBajaCuenta,
   obtenerPerfil,
+  solicitarCambioEmail,
   subirDocumentos,
 } from '../../../../src/modules/usuarios/usuarios.service';
 import * as imagenPerfil from '../../../../src/shared/imagenPerfil';
+import { env } from '../../../../src/config/env';
+import { limpiarCodigos } from '../../../../src/shared/codigos';
 import { verificarToken } from '../../../../src/shared/jwt';
+import { limpiarIntentos } from '../../../../src/shared/rateLimit';
 import { desconectarUsuario } from '../../../../src/websockets/emisor';
 
 const mockedRepo = vi.mocked(repo);
@@ -205,9 +212,8 @@ describe('usuarios.service', () => {
     expect(mockedRepo.actualizarUbicacion).not.toHaveBeenCalled();
   });
 
-  it('rechaza cambiar el correo a uno ya usado por otro usuario', async () => {
+  it('el correo no se cambia desde la edición del perfil: hay que confirmarlo', async () => {
     mockedRepo.buscarPerfil.mockResolvedValue(perfilFake());
-    mockedRepo.buscarPorEmail.mockResolvedValue({ id: 99 });
 
     await expect(
       actualizarPerfil(10, 'PERSONAL', {
@@ -215,9 +221,87 @@ describe('usuarios.service', () => {
         apellido: 'Perez',
         email: 'otro@mail.com',
         telefono: '2615123456',
-        ubicacion: 'Palermo, CABA',
       }),
-    ).rejects.toMatchObject({ codigo: 'EMAIL_DUPLICADO', httpStatus: 409 });
+    ).rejects.toMatchObject({ codigo: 'EMAIL_REQUIERE_CODIGO', httpStatus: 409 });
+    expect(mockedRepo.actualizarPerfil).not.toHaveBeenCalled();
+  });
+
+  describe('cambiar el correo', () => {
+    const PEDIDO = { emailNuevo: 'nuevo@mail.com', passwordActual: 'secreto123' };
+
+    beforeEach(async () => {
+      limpiarCodigos();
+      limpiarIntentos('cambio-email:10');
+      env.DEVOLVER_CODIGO_RECUPERACION = true;
+      mockedRepo.buscarPerfil.mockResolvedValue(
+        perfilFake({ contrasena: await bcrypt.hash('secreto123', 4) }),
+      );
+      mockedRepo.buscarPorEmail.mockResolvedValue(null);
+      mockedRepo.cambiarEmail.mockResolvedValue({
+        email: 'nuevo@mail.com',
+        versionSesion: 1,
+        roles: [{ rol: { nombre: ROL_DB.ADOPTANTE } }],
+      });
+    });
+
+    it('manda el código al correo nuevo y todavía no cambia nada', async () => {
+      const { codigo } = await solicitarCambioEmail(10, PEDIDO);
+
+      expect(notificaciones.enviarMailDirecto).toHaveBeenCalledTimes(1);
+      expect(notificaciones.enviarMailDirecto).toHaveBeenCalledWith(
+        expect.objectContaining({ to: 'nuevo@mail.com', texto: expect.stringContaining(codigo!) }),
+      );
+      expect(mockedRepo.cambiarEmail).not.toHaveBeenCalled();
+    });
+
+    it.each([undefined, 'equivocada'])('exige la contraseña actual (%s)', async (passwordActual) => {
+      await expect(solicitarCambioEmail(10, { ...PEDIDO, passwordActual })).rejects.toBeInstanceOf(
+        AppError,
+      );
+      expect(notificaciones.enviarMailDirecto).not.toHaveBeenCalled();
+    });
+
+    it('una cuenta de Google sin contraseña lo cambia solo con el código', async () => {
+      mockedRepo.buscarPerfil.mockResolvedValue(perfilFake({ contrasena: null }));
+
+      const { codigo } = await solicitarCambioEmail(10, { emailNuevo: 'nuevo@mail.com' });
+
+      expect(codigo).toMatch(/^\d{6}$/);
+    });
+
+    it('rechaza un correo que ya usa otra cuenta', async () => {
+      mockedRepo.buscarPorEmail.mockResolvedValue({ id: 99 });
+
+      await expect(solicitarCambioEmail(10, PEDIDO)).rejects.toMatchObject({
+        codigo: 'EMAIL_DUPLICADO',
+      });
+    });
+
+    it('con el código lo cambia, corta las demás sesiones y avisa al correo viejo', async () => {
+      const { codigo } = await solicitarCambioEmail(10, PEDIDO);
+      vi.mocked(notificaciones.enviarMailDirecto).mockClear();
+
+      const { token } = await confirmarCambioEmail(10, {
+        emailNuevo: 'nuevo@mail.com',
+        codigo: codigo!,
+      });
+
+      expect(mockedRepo.cambiarEmail).toHaveBeenCalledWith(10, 'nuevo@mail.com');
+      expect(verificarToken(token)).toMatchObject({ email: 'nuevo@mail.com', versionSesion: 1 });
+      expect(desconectarUsuario).toHaveBeenCalledWith(10);
+      expect(notificaciones.enviarMailDirecto).toHaveBeenCalledWith(
+        expect.objectContaining({ to: 'ana@mail.com' }),
+      );
+    });
+
+    it('el código de otra persona no sirve', async () => {
+      const { codigo } = await solicitarCambioEmail(10, PEDIDO);
+
+      await expect(
+        confirmarCambioEmail(11, { emailNuevo: 'nuevo@mail.com', codigo: codigo! }),
+      ).rejects.toMatchObject({ codigo: 'CODIGO_INVALIDO' });
+      expect(mockedRepo.cambiarEmail).not.toHaveBeenCalled();
+    });
   });
 
   it('cambiar password exige la actual si el usuario ya tiene una', async () => {

@@ -97,8 +97,7 @@ export const registroRefugioBodySchema = z.object({
 
 export type RegistroRefugioBody = z.infer<typeof registroRefugioBodySchema>;
 
-export interface RespuestaRegistroRefugio {
-  mensaje: string;
+export interface RespuestaRegistroRefugio extends RespuestaRegistro {
   refugio: { id: number; nombre: string; estado: string };
 }
 
@@ -130,21 +129,37 @@ export const recuperarBodySchema = z.object({
 
 export type RecuperarBody = z.infer<typeof recuperarBodySchema>;
 
+export const codigoSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, 'El código debe tener 6 dígitos.');
+
 export const resetearBodySchema = z.object({
   email: emailSchema,
-  codigo: z
-    .string()
-    .trim()
-    .regex(/^\d{6}$/, 'El código debe tener 6 dígitos.'),
+  codigo: codigoSchema,
   password: passwordSchema,
 });
 
 export type ResetearBody = z.infer<typeof resetearBodySchema>;
 
-export interface RespuestaRecuperar {
+export const reenviarCodigoBodySchema = z.object({ email: emailSchema });
+
+export type ReenviarCodigoBody = z.infer<typeof reenviarCodigoBodySchema>;
+
+export const confirmarEmailBodySchema = z.object({ email: emailSchema, codigo: codigoSchema });
+
+export type ConfirmarEmailBody = z.infer<typeof confirmarEmailBodySchema>;
+
+/** Se mandó un código por mail. */
+export interface RespuestaCodigo {
   mensaje: string;
   /** Solo en development/test, para poder probar el flujo sin SMTP. */
   codigo?: string;
+}
+
+/** Registrarse no abre sesión: falta confirmar `email` con el código. */
+export interface RespuestaRegistro extends RespuestaCodigo {
+  email: string;
 }
 
 export type GoogleIdTokenBody = z.infer<typeof googleIdTokenBodySchema>;

@@ -69,6 +69,7 @@ async function crearUsuario(catalogos: Catalogos, datos: DatosUsuario): Promise<
       dni: datos.dni ?? null,
       fechaNacimiento: datos.fechaNacimiento ?? null,
       verificado: datos.verificado ?? true,
+      emailConfirmado: true,
       imagenUrl: datos.imagenUrl ?? null,
       provincia: datos.provincia ?? null,
       localidad: datos.localidad ?? null,

@@ -6,9 +6,11 @@ import * as authGoogle from './auth.google';
 import { nonceSchema } from './auth.dto';
 import type {
   CanjeGoogleBody,
+  ConfirmarEmailBody,
   GoogleIdTokenBody,
   LoginBody,
   RecuperarBody,
+  ReenviarCodigoBody,
   RegistroBody,
   RegistroRefugioBody,
   ResetearBody,
@@ -42,6 +44,30 @@ export async function registroRefugio(
       req.ip,
     );
     res.status(201).json(resultado);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function reenviarCodigo(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    res.json(await authService.reenviarCodigo(req.body as ReenviarCodigoBody));
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function confirmarEmail(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    res.json(await authService.confirmarEmail(req.body as ConfirmarEmailBody));
   } catch (error) {
     next(error);
   }

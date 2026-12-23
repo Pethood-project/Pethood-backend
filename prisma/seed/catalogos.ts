@@ -65,6 +65,7 @@ async function seedUsuarioSistema(estadoActivoId: number): Promise<number> {
       contrasena: await bcrypt.hash(`sistema-${crypto.randomUUID()}`, 10),
       dni: '00000000',
       verificado: true,
+      emailConfirmado: true,
       estadoId: estadoActivoId,
       usuarioAlta: 1,
     },

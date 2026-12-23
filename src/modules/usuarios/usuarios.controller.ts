@@ -5,6 +5,8 @@ import type {
   ActualizarPerfilBody,
   ActualizarUbicacionBody,
   CambiarPasswordBody,
+  ConfirmarCambioEmailBody,
+  SolicitarCambioEmailBody,
   PreviewUbicacionBody,
 } from './usuarios.dto';
 import * as service from './usuarios.service';
@@ -95,6 +97,38 @@ export async function cambiarPassword(
       throw new AppError('NO_AUTENTICADO', 'Falta el token de autenticación', 401);
     }
     res.json(await service.cambiarPassword(req.usuario.usuarioId, req.body as CambiarPasswordBody));
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function solicitarCambioEmail(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.usuario) {
+      throw new AppError('NO_AUTENTICADO', 'Falta el token de autenticación', 401);
+    }
+    const body = req.body as SolicitarCambioEmailBody;
+    res.json(await service.solicitarCambioEmail(req.usuario.usuarioId, body));
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function confirmarCambioEmail(
+  req: Request,
+  res: Response,
+  next: NextFunction,
+): Promise<void> {
+  try {
+    if (!req.usuario) {
+      throw new AppError('NO_AUTENTICADO', 'Falta el token de autenticación', 401);
+    }
+    const body = req.body as ConfirmarCambioEmailBody;
+    res.json(await service.confirmarCambioEmail(req.usuario.usuarioId, body));
   } catch (error) {
     next(error);
   }

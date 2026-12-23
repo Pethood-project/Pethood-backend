@@ -1,6 +1,6 @@
 import bcrypt from 'bcrypt';
-import { env } from '../../config/env';
 import { AppError } from '../../middlewares/errorHandler';
+import { codigoDeDesarrollo, consumirCodigo, crearCodigo } from '../../shared/codigos';
 import { parsearFechaNacimiento } from '../../shared/fechas';
 import { direccionDesdeCampos, geocodificarDireccion } from '../../shared/geocoding';
 import { firmarToken } from '../../shared/jwt';
@@ -12,19 +12,21 @@ import { r2Habilitado, subirImagenPerfil, type ArchivoSubida } from '../../share
 import { desconectarUsuario } from '../../websockets/emisor';
 import * as notificaciones from '../notificaciones/notificaciones.service';
 import type {
+  ConfirmarEmailBody,
   LoginBody,
   RecuperarBody,
+  ReenviarCodigoBody,
   RegistroBody,
   RegistroRefugioBody,
   ResetearBody,
   RespuestaAuth,
-  RespuestaRecuperar,
+  RespuestaCodigo,
+  RespuestaRegistro,
   RespuestaRegistroRefugio,
 } from './auth.dto';
 import type { PerfilGoogle } from './auth.google';
 import type { UsuarioConRoles } from './auth.repository';
 import * as authRepo from './auth.repository';
-import { consumirCodigoReset, generarCodigoReset, guardarCodigoReset } from './auth.resetStore';
 
 const BCRYPT_COST = 10;
 const EMAIL_SISTEMA = 'sistema@pethood.internal';
@@ -120,6 +122,69 @@ async function asegurarUsuarioActivo(usuario: UsuarioConRoles): Promise<UsuarioC
   return vigente;
 }
 
+function codigoInvalido(): AppError {
+  return new AppError(
+    'CODIGO_INVALIDO',
+    'El código es inválido o expiró. Pedí uno nuevo e intentalo de nuevo.',
+    400,
+  );
+}
+
+/** Manda al correo de la cuenta el código que hace falta para entrar por primera vez. */
+async function enviarCodigoDeConfirmacion(id: number, email: string): Promise<{ codigo?: string }> {
+  const codigo = crearCodigo('CONFIRMAR_EMAIL', email, id);
+  await notificaciones.enviarMailDirecto({
+    to: email,
+    asunto: `${codigo} es tu código para entrar a PetHood`,
+    texto: `Tu código es ${codigo}. Vence en 30 minutos.\n\nNo se lo pases a nadie. Si no creaste una cuenta en PetHood, ignorá este mensaje.`,
+  });
+  return codigoDeDesarrollo(email, codigo);
+}
+
+const MENSAJE_REENVIAR = 'Si la cuenta está sin confirmar, te enviamos un código nuevo.';
+
+export async function reenviarCodigo(body: ReenviarCodigoBody): Promise<RespuestaCodigo> {
+  const usuario = await authRepo.buscarPorEmail(body.email);
+  if (!usuario || usuario.emailConfirmado || !puedeRecuperar(usuario)) {
+    return { mensaje: MENSAJE_REENVIAR };
+  }
+
+  return {
+    mensaje: MENSAJE_REENVIAR,
+    ...(await enviarCodigoDeConfirmacion(usuario.id, usuario.email)),
+  };
+}
+
+/** Confirma el correo con el código y abre la sesión. */
+export async function confirmarEmail(body: ConfirmarEmailBody): Promise<RespuestaAuth> {
+  const usuarioId = consumirCodigo('CONFIRMAR_EMAIL', body.email, body.codigo);
+  const usuario = usuarioId ? await authRepo.buscarPorEmail(body.email) : null;
+  if (!usuario || usuario.id !== usuarioId) throw codigoInvalido();
+
+  await asegurarUsuarioActivo(usuario);
+  const confirmado = await authRepo.confirmarEmail(usuario.id);
+
+  await registrarAuditoria({
+    usuarioId: usuario.id,
+    accion: 'CONFIRMAR_EMAIL',
+    entidad: 'Usuario',
+    entidadId: usuario.id,
+  });
+
+  await notificaciones.notificar({
+    usuarioId: usuario.id,
+    tipo: 'CUENTA_BIENVENIDA',
+    mensaje: `¡Bienvenido a PetHood, ${usuario.nombre}! Empezá completando tu perfil.`,
+    asuntoMail: '¡Bienvenido a PetHood!',
+    entidadTipo: 'PERFIL',
+    entidadId: usuario.id,
+    canal: { mail: true },
+    usuarioAlta: usuario.id,
+  });
+
+  return aRespuesta(confirmado);
+}
+
 async function exigirCatalogos(rolApi: string) {
   const estado = await authRepo.buscarEstadoPorNombre(ESTADO_USUARIO.ACTIVO);
   const rol = await authRepo.buscarRolPorNombre(rolApiADb(rolApi));
@@ -177,6 +242,7 @@ export async function registrarRefugio(
       nombre: body.nombre,
       apellido: body.apellido,
       email: body.email,
+      emailConfirmado: false,
       contrasena: hash,
       verificado: false,
       estadoId: estadoUsuario.id,
@@ -204,7 +270,9 @@ export async function registrarRefugio(
 
   return {
     mensaje:
-      'Recibimos tu solicitud. Vamos a revisar los datos y te avisamos cuando esté verificado.',
+      'Recibimos tu solicitud. Confirmá tu correo con el código que te enviamos; te avisamos cuando el refugio esté verificado.',
+    email: body.email,
+    ...(await enviarCodigoDeConfirmacion(usuarioId, body.email)),
     refugio: { id: refugio.id, nombre: refugio.nombre, estado: refugio.estado.nombre },
   };
 }
@@ -212,7 +280,7 @@ export async function registrarRefugio(
 export async function registrar(
   body: RegistroBody,
   archivo?: ArchivoSubida,
-): Promise<RespuestaAuth> {
+): Promise<RespuestaRegistro> {
   if (body.rol === ROL_API.MIEMBRO_REFUGIO) {
     throw new AppError(
       'VALIDACION',
@@ -259,6 +327,7 @@ export async function registrar(
       nombre: body.nombre,
       apellido: body.apellido,
       email: body.email,
+      emailConfirmado: false,
       contrasena: hash,
       telefono: body.telefono,
       dni: body.dni,
@@ -279,18 +348,11 @@ export async function registrar(
     detalle: `rol=${body.rol}`,
   });
 
-  await notificaciones.notificar({
-    usuarioId: usuario.id,
-    tipo: 'CUENTA_BIENVENIDA',
-    mensaje: `¡Bienvenido a PetHood, ${usuario.nombre}! Empezá completando tu perfil.`,
-    asuntoMail: '¡Bienvenido a PetHood!',
-    entidadTipo: 'PERFIL',
-    entidadId: usuario.id,
-    canal: { mail: true },
-    usuarioAlta: usuario.id,
-  });
-
-  return aRespuesta(usuario);
+  return {
+    mensaje: 'Te enviamos un código a tu correo. Ingresalo para terminar de crear tu cuenta.',
+    email: usuario.email,
+    ...(await enviarCodigoDeConfirmacion(usuario.id, usuario.email)),
+  };
 }
 
 export async function login(body: LoginBody): Promise<RespuestaAuth> {
@@ -324,6 +386,14 @@ export async function login(body: LoginBody): Promise<RespuestaAuth> {
 
   const vigente = await asegurarUsuarioActivo(usuario);
   limpiarIntentos(body.email);
+
+  if (!vigente.emailConfirmado) {
+    throw new AppError(
+      'EMAIL_SIN_CONFIRMAR',
+      'Falta confirmar tu correo. Ingresá el código que te enviamos.',
+      403,
+    );
+  }
 
   return aRespuesta(vigente);
 }
@@ -361,11 +431,12 @@ export async function loginConGoogle(
   if (porEmail) {
     const vigente = await asegurarUsuarioActivo(porEmail);
     if (soloPanel) exigirAccesoPanel(vigente);
-    const vinculado = await authRepo.vincularGoogleId(
-      vigente.id,
-      perfil.googleId,
-      vigente.imagenUrl ? undefined : perfil.imagenUrl,
-    );
+    const vinculado = await authRepo.vincularGoogleId(vigente.id, perfil.googleId, {
+      imagenUrl: vigente.imagenUrl ? undefined : perfil.imagenUrl,
+      // Quien registró esa cuenta nunca probó que el correo fuera suyo: su contraseña no puede
+      // seguir abriendo la cuenta de la persona que sí lo es.
+      anularContrasena: !vigente.emailConfirmado,
+    });
     await registrarAuditoria({
       usuarioId: vinculado.id,
       accion: 'VINCULAR_GOOGLE',
@@ -389,6 +460,7 @@ export async function loginConGoogle(
       nombre: perfil.nombre,
       apellido: perfil.apellido,
       email: perfil.email,
+      emailConfirmado: true,
       googleId: perfil.googleId,
       imagenUrl: perfil.imagenUrl,
       // Google prueba el correo, no la identidad: eso lo hace un admin con DNI y selfie.
@@ -428,15 +500,14 @@ function puedeRecuperar(usuario: UsuarioConRoles): boolean {
   return estado !== ESTADO_USUARIO.SUSPENDIDO && estado !== ESTADO_USUARIO.INACTIVO;
 }
 
-export async function solicitarRecuperacion(body: RecuperarBody): Promise<RespuestaRecuperar> {
+export async function solicitarRecuperacion(body: RecuperarBody): Promise<RespuestaCodigo> {
   const usuario = await authRepo.buscarPorEmail(body.email);
 
   if (!usuario || !puedeRecuperar(usuario)) {
     return { mensaje: MENSAJE_RECUPERAR };
   }
 
-  const codigo = generarCodigoReset();
-  guardarCodigoReset(usuario.email, usuario.id, codigo);
+  const codigo = crearCodigo('RECUPERAR', usuario.email, usuario.id);
 
   await registrarAuditoria({
     usuarioId: usuario.id,
@@ -453,34 +524,15 @@ export async function solicitarRecuperacion(body: RecuperarBody): Promise<Respue
     texto: `Tu código es ${codigo}. Vence en poco tiempo. Si no lo pediste vos, ignorá este mensaje.`,
   });
 
-  // Variable explícita y no solo NODE_ENV: si en un servidor falta NODE_ENV vale «development»,
-  // y devolver el código deja cambiar la contraseña de cualquiera.
-  if (env.DEVOLVER_CODIGO_RECUPERACION && env.NODE_ENV !== 'production') {
-    console.info(`[auth] Código de recuperación para ${usuario.email}: ${codigo}`);
-    return { mensaje: MENSAJE_RECUPERAR, codigo };
-  }
-
-  return { mensaje: MENSAJE_RECUPERAR };
+  return { mensaje: MENSAJE_RECUPERAR, ...codigoDeDesarrollo(usuario.email, codigo) };
 }
 
 export async function resetearPassword(body: ResetearBody): Promise<void> {
-  const usuarioId = consumirCodigoReset(body.email, body.codigo);
-  if (!usuarioId) {
-    throw new AppError(
-      'CODIGO_INVALIDO',
-      'El código es inválido o expiró. Pedí uno nuevo e intentalo de nuevo.',
-      400,
-    );
-  }
+  const usuarioId = consumirCodigo('RECUPERAR', body.email, body.codigo);
+  if (!usuarioId) throw codigoInvalido();
 
   const usuario = await authRepo.buscarPorEmail(body.email);
-  if (!usuario || usuario.id !== usuarioId || !puedeRecuperar(usuario)) {
-    throw new AppError(
-      'CODIGO_INVALIDO',
-      'El código es inválido o expiró. Pedí uno nuevo e intentalo de nuevo.',
-      400,
-    );
-  }
+  if (!usuario || usuario.id !== usuarioId || !puedeRecuperar(usuario)) throw codigoInvalido();
 
   const hash = await bcrypt.hash(body.password, BCRYPT_COST);
   await authRepo.actualizarContrasena(usuario.id, hash);

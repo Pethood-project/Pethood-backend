@@ -30,7 +30,6 @@ export type UsuarioPerfil = Prisma.UsuarioGetPayload<{ include: typeof includePe
 export interface DatosActualizarPerfil {
   nombre: string;
   apellido: string;
-  email: string;
   telefono: string;
   provincia: string | null;
   localidad: string | null;
@@ -97,9 +96,10 @@ export function contarMascotasDelAmbito(
   return prisma.mascota.count({ where });
 }
 
+/** También las cuentas dadas de baja: el correo es único y sigue siendo de ellas. */
 export async function buscarPorEmail(email: string): Promise<{ id: number } | null> {
   return prisma.usuario.findFirst({
-    where: { email, fechaBaja: null },
+    where: { email },
     select: { id: true },
   });
 }
@@ -122,7 +122,6 @@ export async function actualizarPerfil(
       data: {
         nombre: datos.nombre,
         apellido: datos.apellido,
-        email: datos.email,
         telefono: datos.telefono,
         provincia: datos.provincia,
         localidad: datos.localidad,
@@ -201,6 +200,30 @@ export async function actualizarUbicacion(
 }
 
 /** Cambia la contraseña, corta las sesiones abiertas y devuelve lo necesario para firmar otra. */
+const selectParaToken = {
+  email: true,
+  versionSesion: true,
+  roles: { where: { fechaBaja: null }, select: { rol: { select: { nombre: true } } } },
+} as const;
+
+/** El código ya probó que el correo nuevo es suyo. */
+export async function cambiarEmail(usuarioId: number, email: string) {
+  try {
+    return await prisma.usuario.update({
+      where: { id: usuarioId, fechaBaja: null },
+      data: {
+        email,
+        emailConfirmado: true,
+        ...CORTAR_SESIONES,
+        ...datosModificacion(usuarioId),
+      },
+      select: selectParaToken,
+    });
+  } catch (error) {
+    mapearErrorUnico(error);
+  }
+}
+
 export async function actualizarContrasena(usuarioId: number, hash: string) {
   return prisma.usuario.update({
     where: { id: usuarioId },
@@ -209,11 +232,7 @@ export async function actualizarContrasena(usuarioId: number, hash: string) {
       ...CORTAR_SESIONES,
       ...datosModificacion(usuarioId),
     },
-    select: {
-      email: true,
-      versionSesion: true,
-      roles: { where: { fechaBaja: null }, select: { rol: { select: { nombre: true } } } },
-    },
+    select: selectParaToken,
   });
 }
 
